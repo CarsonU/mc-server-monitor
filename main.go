@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -63,6 +65,11 @@ type model struct {
 	logChan      chan string
 	activeTab    Tab
 	autoScroll   bool // Auto-scroll to bottom when new events arrive
+
+	// Command input (via docker exec)
+	cmdInput      textinput.Model
+	containerName string // Docker container name for minecraft server
+	inputActive   bool   // Whether the command input is focused
 }
 
 // Messages for the Bubble Tea update loop
@@ -75,6 +82,11 @@ type errMsg struct {
 }
 
 type tickMsg time.Time
+
+type cmdResponseMsg struct {
+	response string
+	err      error
+}
 
 var (
 	// Regex patterns for Minecraft log parsing
@@ -197,15 +209,24 @@ func initialModel(logPath string) model {
 	serverRoot := filepath.Dir(filepath.Dir(logPath)) // Go up from logs/latest.log to server root
 	statsPath := filepath.Join(serverRoot, "world", "stats")
 
+	// Initialize command input
+	ti := textinput.New()
+	ti.Placeholder = "Enter command (e.g., list, say hello, give Player diamond 64)"
+	ti.CharLimit = 256
+	ti.Width = 80
+
 	return model{
-		players:    make(map[string]*Player),
-		logEntries: []LogEntry{},
-		logPath:    logPath,
-		statsPath:  statsPath,
-		statusMsg:  "Monitoring " + logPath,
-		logChan:    make(chan string, 100),
-		activeTab:  TabAllEvents,
-		autoScroll: true, // Start with auto-scroll enabled
+		players:     make(map[string]*Player),
+		logEntries:  []LogEntry{},
+		logPath:     logPath,
+		statsPath:   statsPath,
+		statusMsg:   "Monitoring " + logPath,
+		logChan:     make(chan string, 100),
+		activeTab:   TabAllEvents,
+		autoScroll:  true, // Start with auto-scroll enabled
+		cmdInput:      ti,
+		containerName: "minecraft-server", // Docker container name
+		inputActive:   false,
 	}
 }
 
@@ -222,9 +243,41 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		// Handle input mode
+		if m.inputActive {
+			switch msg.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "esc":
+				// Exit input mode
+				m.inputActive = false
+				m.cmdInput.Blur()
+				return m, nil
+			case "enter":
+				// Send command via docker exec
+				command := m.cmdInput.Value()
+				if command != "" {
+					m.cmdInput.SetValue("")
+					return m, sendDockerCommand(m.containerName, command)
+				}
+				return m, nil
+			}
+			// Pass other keys to text input
+			m.cmdInput, cmd = m.cmdInput.Update(msg)
+			return m, cmd
+		}
+
+		// Normal mode key handling
 		switch msg.String() {
 		case "ctrl+c", "q":
 			return m, tea.Quit
+		case "/":
+			// Enter input mode (only on All Events tab)
+			if m.activeTab == TabAllEvents {
+				m.inputActive = true
+				m.cmdInput.Focus()
+				return m, textinput.Blink
+			}
 		case " ", "p":
 			// Toggle auto-scroll
 			m.autoScroll = !m.autoScroll
@@ -257,8 +310,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Header: 3 lines, Tab bar: 2 lines, Footer: 2 lines = 7 lines total
+		// Header: 3 lines, Tab bar: 2 lines, Footer: 2 lines, Input: 2 lines (when on All Events) = 9 lines total
 		contentHeight := msg.Height - 7
+		if m.activeTab == TabAllEvents {
+			contentHeight -= 2 // Make room for input field
+		}
 		if contentHeight < 1 {
 			contentHeight = 1
 		}
@@ -269,7 +325,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.viewport.Width = msg.Width
 			m.viewport.Height = contentHeight
 		}
+		// Update input width
+		m.cmdInput.Width = msg.Width - 4
 		m.updateViewportContent()
+
+	case cmdResponseMsg:
+		if msg.err != nil {
+			m.statusMsg = fmt.Sprintf("Command error: %v", msg.err)
+		} else if msg.response != "" {
+			// Add command response as a log entry
+			m.logEntries = append(m.logEntries, LogEntry{
+				Timestamp: time.Now(),
+				EventType: "rcon",
+				Message:   msg.response,
+				Severity:  "info",
+			})
+			m.updateViewportContent()
+		}
+		return m, nil
 
 	case logLineMsg:
 		m.processLogLine(msg.line)
@@ -287,6 +360,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	m.viewport, cmd = m.viewport.Update(msg)
 	return m, cmd
+}
+
+// sendDockerCommand sends a command to the Minecraft server via docker exec rcon-cli
+func sendDockerCommand(containerName, command string) tea.Cmd {
+	return func() tea.Msg {
+		// Process command aliases
+		command = processCommandAlias(command)
+
+		cmd := exec.Command("docker", "exec", containerName, "rcon-cli", command)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			return cmdResponseMsg{response: "", err: fmt.Errorf("%v: %s", err, string(output))}
+		}
+		response := strings.TrimSpace(string(output))
+		return cmdResponseMsg{response: response, err: nil}
+	}
+}
+
+// processCommandAlias converts command aliases to their full form
+func processCommandAlias(command string) string {
+	// "say <message>" -> tellraw with [Server] prefix
+	if strings.HasPrefix(strings.ToLower(command), "say ") {
+		message := strings.TrimPrefix(command, command[:4]) // Remove "say " preserving original case
+		// Escape quotes in message for JSON
+		message = strings.ReplaceAll(message, `\`, `\\`)
+		message = strings.ReplaceAll(message, `"`, `\"`)
+		return fmt.Sprintf(`tellraw @a [{"text":"[Server] ","color":"gray"},{"text":"%s","color":"white"}]`, message)
+	}
+	return command
 }
 
 func (m *model) processLogLine(line string) {
@@ -439,18 +541,37 @@ func (m model) View() string {
 	tabBar := m.renderTabBar()
 	footer := m.renderFooter()
 
-	// Combine all sections with proper sizing
+	// Calculate heights
 	headerHeight := lipgloss.Height(header)
 	tabBarHeight := lipgloss.Height(tabBar)
 	footerHeight := lipgloss.Height(footer)
 
+	// Build input bar for All Events tab
+	var inputBar string
+	inputBarHeight := 0
+	if m.activeTab == TabAllEvents {
+		inputBar = m.renderInputBar()
+		inputBarHeight = lipgloss.Height(inputBar)
+	}
+
 	// Ensure viewport fits properly
-	availableHeight := m.height - headerHeight - tabBarHeight - footerHeight
+	availableHeight := m.height - headerHeight - tabBarHeight - footerHeight - inputBarHeight
 	if availableHeight != m.viewport.Height {
 		m.viewport.Height = availableHeight
 		if availableHeight > 0 {
 			m.updateViewportContent()
 		}
+	}
+
+	// Combine all sections
+	if m.activeTab == TabAllEvents {
+		return lipgloss.JoinVertical(lipgloss.Left,
+			header,
+			tabBar,
+			m.viewport.View(),
+			inputBar,
+			footer,
+		)
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left,
@@ -459,6 +580,25 @@ func (m model) View() string {
 		m.viewport.View(),
 		footer,
 	)
+}
+
+// renderInputBar renders the command input field
+func (m *model) renderInputBar() string {
+	inputStyle := lipgloss.NewStyle().
+		Background(colorDarkGray).
+		Foreground(colorWhite).
+		Padding(0, 1).
+		Border(lipgloss.NormalBorder(), true, false, false, false).
+		BorderForeground(colorGreen)
+
+	var prefix string
+	if m.inputActive {
+		prefix = logCommandStyle.Render("> ")
+	} else {
+		prefix = timestampStyle.Render("/ ")
+	}
+
+	return inputStyle.Width(m.width).Render(prefix + m.cmdInput.View())
 }
 
 func (m *model) renderHeader() string {
@@ -498,12 +638,20 @@ func (m *model) renderTabBar() string {
 func (m *model) renderFooter() string {
 	scrollStatus := ""
 	if m.autoScroll {
-		scrollStatus = logJoinStyle.Render(" [AUTO ✓]")
+		scrollStatus = logJoinStyle.Render(" [AUTO]")
 	} else {
 		scrollStatus = logLeaveStyle.Render(" [PAUSED]")
 	}
 
-	keys := "↑/↓: Scroll  Space: Pause  q: Quit" + scrollStatus
+	var keys string
+	if m.inputActive {
+		keys = "Enter: Send  Esc: Cancel"
+	} else if m.activeTab == TabAllEvents {
+		keys = "↑/↓: Scroll  /: Command  Space: Pause  q: Quit" + scrollStatus
+	} else {
+		keys = "↑/↓: Scroll  Space: Pause  q: Quit" + scrollStatus
+	}
+
 	return footerStyle.Width(m.width).Render(keys)
 }
 
@@ -567,6 +715,9 @@ func (m *model) renderAllEvents() string {
 			displayMsg = entry.Message
 		case "error":
 			eventTag = logErrorStyle.Render("[ERROR]  ")
+			displayMsg = entry.Message
+		case "rcon":
+			eventTag = logCommandStyle.Render("[RCON]   ")
 			displayMsg = entry.Message
 		default:
 			eventTag = "[UNKNOWN]"
