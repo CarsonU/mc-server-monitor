@@ -1,0 +1,8 @@
+# Minecraft SIEM Configuration
+# Copy this file to ~/.config/minecraftsiem/config
+
+# Path to the Minecraft server's latest.log file
+log_path=/path/to/minecraft/server/logs/latest.log
+
+# Docker container name for sending commands via rcon-cli
+container_name=minecraft-server

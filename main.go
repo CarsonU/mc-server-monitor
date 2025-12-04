@@ -220,11 +220,11 @@ var (
 				Foreground(colorSurface2)
 )
 
-func initialModel(logPath string) model {
+func initialModel(config Config) model {
 	// Derive stats path from log path
 	// Log path: /path/to/server/logs/latest.log
 	// Stats path: /path/to/server/world/stats/
-	serverRoot := filepath.Dir(filepath.Dir(logPath)) // Go up from logs/latest.log to server root
+	serverRoot := filepath.Dir(filepath.Dir(config.LogPath)) // Go up from logs/latest.log to server root
 	statsPath := filepath.Join(serverRoot, "world", "stats")
 
 	// Load historical players from stats directory
@@ -239,14 +239,14 @@ func initialModel(logPath string) model {
 	return model{
 		players:       players,
 		logEntries:    []LogEntry{},
-		logPath:       logPath,
+		logPath:       config.LogPath,
 		statsPath:     statsPath,
-		statusMsg:     fmt.Sprintf("Loaded %d players, monitoring %s", len(players), logPath),
+		statusMsg:     fmt.Sprintf("Loaded %d players, monitoring %s", len(players), config.LogPath),
 		logChan:       make(chan string, 100),
 		activeTab:     TabAllEvents,
 		autoScroll:    true, // Start with auto-scroll enabled
 		cmdInput:      ti,
-		containerName: "minecraft-server", // Docker container name
+		containerName: config.ContainerName,
 		inputActive:   false,
 	}
 }
@@ -1284,24 +1284,93 @@ func tickCmd() tea.Cmd {
 	})
 }
 
+// Config holds application configuration
+type Config struct {
+	LogPath       string
+	ContainerName string
+}
+
+// loadConfig reads configuration from various sources
+// Priority: 1. Environment variables, 2. Config file, 3. Defaults
+func loadConfig() (Config, error) {
+	config := Config{
+		ContainerName: "minecraft-server", // default
+	}
+
+	// Load from config file first (~/.config/minecraftsiem/config)
+	homeDir, err := os.UserHomeDir()
+	if err == nil {
+		configPath := filepath.Join(homeDir, ".config", "minecraftsiem", "config")
+		if data, err := os.ReadFile(configPath); err == nil {
+			lines := strings.Split(string(data), "\n")
+			for _, line := range lines {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "#") {
+					continue
+				}
+				parts := strings.SplitN(line, "=", 2)
+				if len(parts) == 2 {
+					key := strings.TrimSpace(parts[0])
+					value := strings.TrimSpace(parts[1])
+					switch key {
+					case "log_path":
+						config.LogPath = value
+					case "container_name":
+						config.ContainerName = value
+					}
+				}
+			}
+		}
+	}
+
+	// Environment variables override config file
+	if envPath := os.Getenv("MINECRAFT_LOG_PATH"); envPath != "" {
+		config.LogPath = envPath
+	}
+	if envContainer := os.Getenv("MINECRAFT_CONTAINER"); envContainer != "" {
+		config.ContainerName = envContainer
+	}
+
+	// Command-line argument overrides everything (for log path)
+	if len(os.Args) >= 2 {
+		config.LogPath = os.Args[1]
+	}
+
+	if config.LogPath == "" {
+		return config, fmt.Errorf("no log path configured")
+	}
+
+	return config, nil
+}
+
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Println("Usage: minecraftsiem <path-to-minecraft-log>")
-		fmt.Println("\nExample:")
-		fmt.Println("  minecraftsiem /path/to/minecraft/server/logs/latest.log")
+	config, err := loadConfig()
+	if err != nil {
+		fmt.Println("Minecraft SIEM - Server Monitor")
+		fmt.Println()
+		fmt.Println("No log path configured. Set it using one of these methods:")
+		fmt.Println()
+		fmt.Println("  1. Config file (~/.config/minecraftsiem/config):")
+		fmt.Println("     log_path=/path/to/logs/latest.log")
+		fmt.Println("     container_name=minecraft-server")
+		fmt.Println()
+		fmt.Println("  2. Environment variables:")
+		fmt.Println("     export MINECRAFT_LOG_PATH=/path/to/logs/latest.log")
+		fmt.Println("     export MINECRAFT_CONTAINER=minecraft-server")
+		fmt.Println()
+		fmt.Println("  3. Command-line argument (log path only):")
+		fmt.Println("     minecraftsiem /path/to/logs/latest.log")
 		os.Exit(1)
 	}
 
-	logPath := os.Args[1]
-
 	// Check if log file exists
-	if _, err := os.Stat(logPath); os.IsNotExist(err) {
-		fmt.Printf("Error: Log file not found: %s\n", logPath)
+	if _, err := os.Stat(config.LogPath); os.IsNotExist(err) {
+		fmt.Printf("Error: Log file not found: %s\n", config.LogPath)
 		os.Exit(1)
 	}
 
 	p := tea.NewProgram(
-		initialModel(logPath),
+		initialModel(config),
 		tea.WithAltScreen(),
 	)
 
