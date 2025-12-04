@@ -209,6 +209,9 @@ func initialModel(logPath string) model {
 	serverRoot := filepath.Dir(filepath.Dir(logPath)) // Go up from logs/latest.log to server root
 	statsPath := filepath.Join(serverRoot, "world", "stats")
 
+	// Load historical players from stats directory
+	players := loadHistoricalPlayers(statsPath, serverRoot)
+
 	// Initialize command input
 	ti := textinput.New()
 	ti.Placeholder = "Enter command (e.g., list, say hello, give Player diamond 64)"
@@ -216,14 +219,14 @@ func initialModel(logPath string) model {
 	ti.Width = 80
 
 	return model{
-		players:     make(map[string]*Player),
-		logEntries:  []LogEntry{},
-		logPath:     logPath,
-		statsPath:   statsPath,
-		statusMsg:   "Monitoring " + logPath,
-		logChan:     make(chan string, 100),
-		activeTab:   TabAllEvents,
-		autoScroll:  true, // Start with auto-scroll enabled
+		players:       players,
+		logEntries:    []LogEntry{},
+		logPath:       logPath,
+		statsPath:     statsPath,
+		statusMsg:     fmt.Sprintf("Loaded %d players, monitoring %s", len(players), logPath),
+		logChan:       make(chan string, 100),
+		activeTab:     TabAllEvents,
+		autoScroll:    true, // Start with auto-scroll enabled
 		cmdInput:      ti,
 		containerName: "minecraft-server", // Docker container name
 		inputActive:   false,
@@ -389,6 +392,78 @@ func processCommandAlias(command string) string {
 		return fmt.Sprintf(`tellraw @a [{"text":"[Server] ","color":"gray"},{"text":"%s","color":"white"}]`, message)
 	}
 	return command
+}
+
+// loadUserCache reads usercache.json and returns a map of UUID -> player name
+func loadUserCache(serverRoot string) map[string]string {
+	uuidToName := make(map[string]string)
+
+	cacheFile := filepath.Join(serverRoot, "usercache.json")
+	data, err := os.ReadFile(cacheFile)
+	if err != nil {
+		return uuidToName
+	}
+
+	var cache []struct {
+		Name string `json:"name"`
+		UUID string `json:"uuid"`
+	}
+
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return uuidToName
+	}
+
+	for _, entry := range cache {
+		uuidToName[entry.UUID] = entry.Name
+	}
+
+	return uuidToName
+}
+
+// loadHistoricalPlayers scans the stats directory and pre-populates players map
+func loadHistoricalPlayers(statsPath, serverRoot string) map[string]*Player {
+	players := make(map[string]*Player)
+
+	// Load UUID -> name mapping from usercache
+	uuidToName := loadUserCache(serverRoot)
+
+	// Scan stats directory for all player files
+	files, err := os.ReadDir(statsPath)
+	if err != nil {
+		return players
+	}
+
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+
+		// Extract UUID from filename (remove .json)
+		uuid := strings.TrimSuffix(file.Name(), ".json")
+
+		// Look up player name
+		name, exists := uuidToName[uuid]
+		if !exists {
+			// If not in usercache, use UUID as name (fallback)
+			name = uuid[:8] + "..."
+		}
+
+		// Read playtime from stats file
+		playtime := readPlayerStats(statsPath, uuid)
+
+		// Create player entry
+		players[name] = &Player{
+			Name:             name,
+			UUID:             uuid,
+			IsOnline:         false,
+			TotalJoins:       0, // Unknown from stats
+			TotalPlaytime:    playtime,
+			ChatMessageCount: 0,
+			CommandCount:     0,
+		}
+	}
+
+	return players
 }
 
 func (m *model) processLogLine(line string) {
