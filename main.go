@@ -1,0 +1,839 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/fsnotify/fsnotify"
+)
+
+// Player represents a Minecraft player
+type Player struct {
+	Name             string
+	UUID             string        // Player UUID for stats file lookup
+	IsOnline         bool
+	LastSeen         time.Time
+	JoinedAt         time.Time
+	TotalJoins       int
+	TotalPlaytime    time.Duration // Accumulated playtime across all sessions (fallback if no stats file)
+	ChatMessageCount int           // Total chat messages sent
+	CommandCount     int           // Total commands executed
+}
+
+// LogEntry represents any server event
+type LogEntry struct {
+	Timestamp time.Time
+	EventType string // "join", "leave", "death", "chat", "command", "server", "warning", "error"
+	Player    string // Player name (if applicable)
+	Message   string // Full event message/details
+	Severity  string // "info", "warning", "error" for filtering
+}
+
+// Tab represents a navigation tab
+type Tab int
+
+const (
+	TabAllEvents Tab = iota
+	TabPlayers
+)
+
+var tabNames = []string{"All Events", "Players"}
+
+// Model is the main application state
+type model struct {
+	players      map[string]*Player
+	logEntries   []LogEntry
+	viewport     viewport.Model
+	logPath      string
+	statsPath    string // Path to world/stats directory for reading Minecraft statistics
+	ready        bool
+	statusMsg    string
+	width        int
+	height       int
+	logChan      chan string
+	activeTab    Tab
+	autoScroll   bool // Auto-scroll to bottom when new events arrive
+}
+
+// Messages for the Bubble Tea update loop
+type logLineMsg struct {
+	line string
+}
+
+type errMsg struct {
+	err error
+}
+
+type tickMsg time.Time
+
+var (
+	// Regex patterns for Minecraft log parsing
+	// UUID pattern - captures player UUID from login authentication
+	uuidPattern = regexp.MustCompile(`\[.*?\] \[.*?/INFO\] \[.*?\]: UUID of player (.+?) is ([0-9a-f-]+)`)
+
+	// Player events
+	joinPattern  = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) joined the game`)
+	leavePattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) left the game`)
+
+	// Death events - match various death messages
+	deathPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) (was .+|died|drowned|suffocated|blew up|fell|burned|hit the ground too hard)`)
+
+	// Chat messages
+	chatPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: <(.+?)> (.+)`)
+
+	// Commands
+	commandPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: \[(.+?): (.+?)\]`)
+
+	// Server lifecycle
+	serverPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (Done|Starting|Stopping|Saving|Saved the (?:game|world)).*`)
+
+	// Warnings and Errors (PRIORITY)
+	warningPattern = regexp.MustCompile(`\[.*?\] \[.*?/WARN\] \[.*?\]: (.+)`)
+	errorPattern   = regexp.MustCompile(`\[.*?\] \[.*?/ERROR\] \[.*?\]: (.+)`)
+
+	// Color palette
+	colorBackground = lipgloss.Color("#1a1a1a")
+	colorGreen      = lipgloss.Color("#00FF00")
+	colorRed        = lipgloss.Color("#FF6B6B")
+	colorGray       = lipgloss.Color("#808080")
+	colorWhite      = lipgloss.Color("#FFFFFF")
+	colorDarkGray   = lipgloss.Color("#2a2a2a")
+
+	// Styles
+	headerStyle = lipgloss.NewStyle().
+		Background(colorDarkGray).
+		Foreground(colorWhite).
+		Bold(true).
+		Padding(0, 1).
+		Border(lipgloss.NormalBorder(), false, false, true, false).
+		BorderForeground(colorGreen)
+
+	tabStyle = lipgloss.NewStyle().
+		Foreground(colorGray).
+		Background(colorDarkGray).
+		Padding(0, 2)
+
+	activeTabStyle = lipgloss.NewStyle().
+		Foreground(colorGreen).
+		Background(colorBackground).
+		Bold(true).
+		Padding(0, 2).
+		Border(lipgloss.NormalBorder(), false, false, true, false).
+		BorderForeground(colorGreen)
+
+	tabBarStyle = lipgloss.NewStyle().
+		Background(colorDarkGray).
+		Border(lipgloss.NormalBorder(), false, false, true, false).
+		BorderForeground(colorGreen)
+
+	contentStyle = lipgloss.NewStyle().
+		Background(colorBackground).
+		Foreground(colorWhite).
+		Padding(1, 2)
+
+	footerStyle = lipgloss.NewStyle().
+		Background(colorDarkGray).
+		Foreground(colorGray).
+		Padding(0, 1).
+		Border(lipgloss.NormalBorder(), true, false, false, false).
+		BorderForeground(colorGreen)
+
+	onlineStyle = lipgloss.NewStyle().
+		Foreground(colorGreen).
+		Bold(true)
+
+	offlineStyle = lipgloss.NewStyle().
+		Foreground(colorRed)
+
+	// Event-specific styles
+	logJoinStyle = lipgloss.NewStyle().
+		Foreground(colorGreen)
+
+	logLeaveStyle = lipgloss.NewStyle().
+		Foreground(colorRed)
+
+	logDeathStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#FFB347")) // Orange
+
+	logChatStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#87CEEB")) // Sky blue
+
+	logCommandStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#9370DB")) // Purple
+
+	logServerStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#FFD700")) // Gold
+
+	logWarningStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#FFFF00")). // Yellow
+		Bold(true)
+
+	logErrorStyle = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#FF0000")). // Red
+		Bold(true)
+
+	timestampStyle = lipgloss.NewStyle().
+		Foreground(colorGray)
+
+	playerNameStyle = lipgloss.NewStyle().
+		Foreground(colorWhite).
+		Bold(true)
+)
+
+func initialModel(logPath string) model {
+	// Derive stats path from log path
+	// Log path: /path/to/server/logs/latest.log
+	// Stats path: /path/to/server/world/stats/
+	serverRoot := filepath.Dir(filepath.Dir(logPath)) // Go up from logs/latest.log to server root
+	statsPath := filepath.Join(serverRoot, "world", "stats")
+
+	return model{
+		players:    make(map[string]*Player),
+		logEntries: []LogEntry{},
+		logPath:    logPath,
+		statsPath:  statsPath,
+		statusMsg:  "Monitoring " + logPath,
+		logChan:    make(chan string, 100),
+		activeTab:  TabAllEvents,
+		autoScroll: true, // Start with auto-scroll enabled
+	}
+}
+
+func (m model) Init() tea.Cmd {
+	go watchLogFile(m.logPath, m.logChan)
+	return tea.Batch(
+		waitForLogLine(m.logChan),
+		tickCmd(),
+	)
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "q":
+			return m, tea.Quit
+		case " ", "p":
+			// Toggle auto-scroll
+			m.autoScroll = !m.autoScroll
+			if m.autoScroll {
+				// When re-enabling, immediately scroll to bottom
+				m.updateViewportContent()
+			}
+			return m, nil
+		case "up", "k", "down", "j", "pgup", "pgdown":
+			// User is manually scrolling - disable auto-scroll
+			m.autoScroll = false
+			// Let viewport handle the scroll
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		case "left", "h":
+			if m.activeTab > 0 {
+				m.activeTab--
+				m.updateViewportContent()
+			}
+		case "right", "l":
+			if m.activeTab < Tab(len(tabNames)-1) {
+				m.activeTab++
+				m.updateViewportContent()
+			}
+		case "tab":
+			m.activeTab = (m.activeTab + 1) % Tab(len(tabNames))
+			m.updateViewportContent()
+		}
+
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		// Header: 3 lines, Tab bar: 2 lines, Footer: 2 lines = 7 lines total
+		contentHeight := msg.Height - 7
+		if contentHeight < 1 {
+			contentHeight = 1
+		}
+		if !m.ready {
+			m.viewport = viewport.New(msg.Width, contentHeight)
+			m.ready = true
+		} else {
+			m.viewport.Width = msg.Width
+			m.viewport.Height = contentHeight
+		}
+		m.updateViewportContent()
+
+	case logLineMsg:
+		m.processLogLine(msg.line)
+		m.updateViewportContent()
+		return m, waitForLogLine(m.logChan)
+
+	case tickMsg:
+		m.updateViewportContent()
+		return m, tickCmd()
+
+	case errMsg:
+		m.statusMsg = fmt.Sprintf("Error: %v", msg.err)
+		return m, nil
+	}
+
+	m.viewport, cmd = m.viewport.Update(msg)
+	return m, cmd
+}
+
+func (m *model) processLogLine(line string) {
+	now := time.Now()
+
+	// Check for UUID login (happens before "joined the game")
+	// This captures the player's UUID for stats file lookup
+	if matches := uuidPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+		uuid := matches[2]
+
+		// Store UUID with player (create player if doesn't exist)
+		if p, exists := m.players[playerName]; exists {
+			p.UUID = uuid
+		} else {
+			m.players[playerName] = &Player{
+				Name:             playerName,
+				UUID:             uuid,
+				IsOnline:         false,
+				TotalJoins:       0,
+				TotalPlaytime:    0,
+				ChatMessageCount: 0,
+				CommandCount:     0,
+			}
+		}
+		return
+	}
+
+	// Check errors first (PRIORITY)
+	if matches := errorPattern.FindStringSubmatch(line); len(matches) > 1 {
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "error",
+			Message:   matches[1],
+			Severity:  "error",
+		})
+	} else if matches := warningPattern.FindStringSubmatch(line); len(matches) > 1 {
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "warning",
+			Message:   matches[1],
+			Severity:  "warning",
+		})
+	} else if matches := joinPattern.FindStringSubmatch(line); len(matches) > 1 {
+		playerName := matches[1]
+
+		// Update player tracking
+		if p, exists := m.players[playerName]; exists {
+			p.IsOnline = true
+			p.JoinedAt = now
+			p.TotalJoins++
+		} else {
+			m.players[playerName] = &Player{
+				Name:             playerName,
+				IsOnline:         true,
+				JoinedAt:         now,
+				LastSeen:         now,
+				TotalJoins:       1,
+				TotalPlaytime:    0,
+				ChatMessageCount: 0,
+				CommandCount:     0,
+			}
+		}
+
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "join",
+			Player:    playerName,
+			Message:   playerName + " joined the game",
+			Severity:  "info",
+		})
+	} else if matches := leavePattern.FindStringSubmatch(line); len(matches) > 1 {
+		playerName := matches[1]
+
+		// Update player tracking
+		if p, exists := m.players[playerName]; exists {
+			p.IsOnline = false
+			p.LastSeen = now
+			// Playtime is now read from Minecraft's stats file
+		}
+
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "leave",
+			Player:    playerName,
+			Message:   playerName + " left the game",
+			Severity:  "info",
+		})
+	} else if matches := deathPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "death",
+			Player:    playerName,
+			Message:   matches[0], // Full death message
+			Severity:  "info",
+		})
+	} else if matches := chatPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+
+		// Increment chat counter for this player
+		if p, exists := m.players[playerName]; exists {
+			p.ChatMessageCount++
+		}
+
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "chat",
+			Player:    playerName,
+			Message:   matches[2],
+			Severity:  "info",
+		})
+	} else if matches := commandPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+
+		// Increment command counter for this player
+		if p, exists := m.players[playerName]; exists {
+			p.CommandCount++
+		}
+
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "command",
+			Player:    playerName,
+			Message:   matches[2],
+			Severity:  "info",
+		})
+	} else if matches := serverPattern.FindStringSubmatch(line); len(matches) > 1 {
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "server",
+			Message:   matches[1],
+			Severity:  "info",
+		})
+	}
+
+	// Keep rolling buffer of last 1000 entries (increased from 100)
+	if len(m.logEntries) > 1000 {
+		m.logEntries = m.logEntries[1:]
+	}
+}
+
+func (m model) View() string {
+	if !m.ready {
+		return "Initializing..."
+	}
+
+	// Build the UI components
+	header := m.renderHeader()
+	tabBar := m.renderTabBar()
+	footer := m.renderFooter()
+
+	// Combine all sections with proper sizing
+	headerHeight := lipgloss.Height(header)
+	tabBarHeight := lipgloss.Height(tabBar)
+	footerHeight := lipgloss.Height(footer)
+
+	// Ensure viewport fits properly
+	availableHeight := m.height - headerHeight - tabBarHeight - footerHeight
+	if availableHeight != m.viewport.Height {
+		m.viewport.Height = availableHeight
+		if availableHeight > 0 {
+			m.updateViewportContent()
+		}
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left,
+		header,
+		tabBar,
+		m.viewport.View(),
+		footer,
+	)
+}
+
+func (m *model) renderHeader() string {
+	onlineCount := 0
+	offlineCount := 0
+	for _, p := range m.players {
+		if p.IsOnline {
+			onlineCount++
+		} else {
+			offlineCount++
+		}
+	}
+
+	title := "⛏ Minecraft SIEM - Server Stats"
+	stats := fmt.Sprintf("Online: %s  Offline: %s  Total Events: %d",
+		onlineStyle.Render(fmt.Sprintf("%d", onlineCount)),
+		offlineStyle.Render(fmt.Sprintf("%d", offlineCount)),
+		len(m.logEntries))
+
+	header := lipgloss.JoinVertical(lipgloss.Left, title, stats)
+	return headerStyle.Width(m.width).Render(header)
+}
+
+func (m *model) renderTabBar() string {
+	var tabs []string
+	for i, name := range tabNames {
+		if Tab(i) == m.activeTab {
+			tabs = append(tabs, activeTabStyle.Render(name))
+		} else {
+			tabs = append(tabs, tabStyle.Render(name))
+		}
+	}
+	tabBar := lipgloss.JoinHorizontal(lipgloss.Top, tabs...)
+	return tabBarStyle.Width(m.width).Render(tabBar)
+}
+
+func (m *model) renderFooter() string {
+	scrollStatus := ""
+	if m.autoScroll {
+		scrollStatus = logJoinStyle.Render(" [AUTO ✓]")
+	} else {
+		scrollStatus = logLeaveStyle.Render(" [PAUSED]")
+	}
+
+	keys := "↑/↓: Scroll  Space: Pause  q: Quit" + scrollStatus
+	return footerStyle.Width(m.width).Render(keys)
+}
+
+func (m *model) updateViewportContent() {
+	if !m.ready {
+		return
+	}
+
+	var content string
+	switch m.activeTab {
+	case TabAllEvents:
+		content = m.renderAllEvents()
+	case TabPlayers:
+		content = m.renderPlayers()
+	}
+
+	m.viewport.SetContent(content)
+
+	// Auto-scroll to bottom if enabled
+	if m.autoScroll {
+		m.viewport.GotoBottom()
+	}
+}
+
+func (m *model) renderAllEvents() string {
+	var b strings.Builder
+
+	if len(m.logEntries) == 0 {
+		b.WriteString("No events yet. Monitoring server activity...\n")
+		return b.String()
+	}
+
+	// Show all events in chronological order (oldest first)
+	for i := 0; i < len(m.logEntries); i++ {
+		entry := m.logEntries[i]
+		timeStr := timestampStyle.Render(entry.Timestamp.Format("2006-01-02 15:04:05"))
+
+		var eventTag, displayMsg string
+
+		switch entry.EventType {
+		case "join":
+			eventTag = logJoinStyle.Render("[JOIN]   ")
+			displayMsg = playerNameStyle.Render(entry.Player) + " joined the game"
+		case "leave":
+			eventTag = logLeaveStyle.Render("[LEAVE]  ")
+			displayMsg = playerNameStyle.Render(entry.Player) + " left the game"
+		case "death":
+			eventTag = logDeathStyle.Render("[DEATH]  ")
+			displayMsg = entry.Message
+		case "chat":
+			eventTag = logChatStyle.Render("[CHAT]   ")
+			displayMsg = playerNameStyle.Render(entry.Player) + ": " + entry.Message
+		case "command":
+			eventTag = logCommandStyle.Render("[CMD]    ")
+			displayMsg = playerNameStyle.Render(entry.Player) + " executed: " + entry.Message
+		case "server":
+			eventTag = logServerStyle.Render("[SERVER] ")
+			displayMsg = entry.Message
+		case "warning":
+			eventTag = logWarningStyle.Render("[WARN]   ")
+			displayMsg = entry.Message
+		case "error":
+			eventTag = logErrorStyle.Render("[ERROR]  ")
+			displayMsg = entry.Message
+		default:
+			eventTag = "[UNKNOWN]"
+			displayMsg = entry.Message
+		}
+
+		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, displayMsg))
+	}
+
+	return b.String()
+}
+
+func (m *model) renderPlayers() string {
+	var b strings.Builder
+
+	if len(m.players) == 0 {
+		b.WriteString("No players tracked yet.\n")
+		return b.String()
+	}
+
+	// Table header
+	b.WriteString(lipgloss.NewStyle().Bold(true).Render("PLAYER STATISTICS"))
+	b.WriteString("\n\n")
+
+	// Column headers with fixed widths
+	header := fmt.Sprintf("%-20s %-10s %-15s %-20s %-12s %-12s %-12s",
+		"USERNAME", "STATUS", "PLAYTIME", "LAST SEEN", "CONNECTIONS", "CHAT", "CMDS")
+	b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(colorGreen).Render(header))
+	b.WriteString("\n")
+	b.WriteString(strings.Repeat("─", 113)) // Separator line
+	b.WriteString("\n")
+
+	// Sort players: online first, then alphabetically within each group
+	playerNames := make([]string, 0, len(m.players))
+	for name := range m.players {
+		playerNames = append(playerNames, name)
+	}
+
+	// Custom sort: online players first, then alphabetically
+	sort.Slice(playerNames, func(i, j int) bool {
+		pi := m.players[playerNames[i]]
+		pj := m.players[playerNames[j]]
+
+		// If one is online and the other isn't, online comes first
+		if pi.IsOnline != pj.IsOnline {
+			return pi.IsOnline
+		}
+
+		// Both have same online status, sort alphabetically
+		return playerNames[i] < playerNames[j]
+	})
+
+	// Render each player row
+	for _, name := range playerNames {
+		p := m.players[name]
+
+		// Status
+		status := "Offline"
+		if p.IsOnline {
+			status = "Online"
+		}
+
+		// Read playtime from Minecraft stats file
+		totalPlaytime := readPlayerStats(m.statsPath, p.UUID)
+
+		// If player is online, add current session (stats file updates on save/logout)
+		if p.IsOnline && !p.JoinedAt.IsZero() {
+			currentSession := time.Since(p.JoinedAt)
+			totalPlaytime += currentSession
+		}
+		playtimeStr := formatDuration(totalPlaytime)
+
+		// Last seen
+		var lastSeenStr string
+		if p.IsOnline {
+			lastSeenStr = "Now"
+		} else {
+			lastSeenStr = p.LastSeen.Format("Jan 02 15:04")
+		}
+
+		// Apply status color to status column only
+		if p.IsOnline {
+			b.WriteString(fmt.Sprintf("%-20s %s %-15s %-20s %-12d %-12d %-12d\n",
+				p.Name,
+				onlineStyle.Render(fmt.Sprintf("%-10s", status)),
+				playtimeStr,
+				lastSeenStr,
+				p.TotalJoins,
+				p.ChatMessageCount,
+				p.CommandCount,
+			))
+		} else {
+			b.WriteString(fmt.Sprintf("%-20s %s %-15s %-20s %-12d %-12d %-12d\n",
+				p.Name,
+				offlineStyle.Render(fmt.Sprintf("%-10s", status)),
+				playtimeStr,
+				lastSeenStr,
+				p.TotalJoins,
+				p.ChatMessageCount,
+				p.CommandCount,
+			))
+		}
+	}
+
+	return b.String()
+}
+
+// formatDuration formats a time.Duration into a human-readable string
+func formatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	} else if d < time.Hour {
+		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+	} else if d < 24*time.Hour {
+		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+	} else {
+		days := int(d.Hours()) / 24
+		hours := int(d.Hours()) % 24
+		return fmt.Sprintf("%dd %dh", days, hours)
+	}
+}
+
+// readPlayerStats reads playtime from Minecraft's stats file
+// Stats files are stored as world/stats/<uuid>.json
+// Playtime is stored in ticks (20 ticks = 1 second)
+func readPlayerStats(statsPath, uuid string) time.Duration {
+	if uuid == "" {
+		return 0
+	}
+
+	statsFile := filepath.Join(statsPath, uuid+".json")
+
+	// Check if file exists
+	if _, err := os.Stat(statsFile); os.IsNotExist(err) {
+		return 0
+	}
+
+	// Read file
+	data, err := os.ReadFile(statsFile)
+	if err != nil {
+		return 0
+	}
+
+	// Parse JSON - Minecraft stats format
+	var stats struct {
+		Stats struct {
+			Custom map[string]int `json:"minecraft:custom"`
+		} `json:"stats"`
+	}
+
+	if err := json.Unmarshal(data, &stats); err != nil {
+		return 0
+	}
+
+	// Get play_time in ticks
+	playTimeTicks, exists := stats.Stats.Custom["minecraft:play_time"]
+	if !exists {
+		return 0
+	}
+
+	// Convert ticks to duration (20 ticks = 1 second)
+	seconds := playTimeTicks / 20
+	return time.Duration(seconds) * time.Second
+}
+
+// watchLogFile watches the Minecraft log file for changes and sends lines to the channel
+func watchLogFile(path string, logChan chan string) {
+	// First, read and process existing log file
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+
+	// Read existing lines and send them to channel
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.TrimSpace(line) != "" {
+			logChan <- line
+		}
+	}
+	file.Close()
+
+	// Now set up file watcher for new entries
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return
+	}
+	defer watcher.Close()
+
+	err = watcher.Add(path)
+	if err != nil {
+		return
+	}
+
+	// Open file for reading new content
+	file, err = os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+
+	// Seek to end of file
+	file.Seek(0, 2)
+	reader := bufio.NewReader(file)
+
+	// Watch for changes continuously
+	for {
+		select {
+		case event := <-watcher.Events:
+			if event.Op&fsnotify.Write == fsnotify.Write {
+				// Read all new lines
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil {
+						break
+					}
+					trimmed := strings.TrimSpace(line)
+					if trimmed != "" {
+						logChan <- trimmed
+					}
+				}
+			}
+		case <-watcher.Errors:
+			return
+		}
+	}
+}
+
+// waitForLogLine returns a command that waits for the next log line from the channel
+func waitForLogLine(logChan chan string) tea.Cmd {
+	return func() tea.Msg {
+		line := <-logChan
+		return logLineMsg{line: line}
+	}
+}
+
+// tickCmd returns a command that sends a tick message every second
+func tickCmd() tea.Cmd {
+	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
+		return tickMsg(t)
+	})
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Println("Usage: minecraftsiem <path-to-minecraft-log>")
+		fmt.Println("\nExample:")
+		fmt.Println("  minecraftsiem /path/to/minecraft/server/logs/latest.log")
+		os.Exit(1)
+	}
+
+	logPath := os.Args[1]
+
+	// Check if log file exists
+	if _, err := os.Stat(logPath); os.IsNotExist(err) {
+		fmt.Printf("Error: Log file not found: %s\n", logPath)
+		os.Exit(1)
+	}
+
+	p := tea.NewProgram(
+		initialModel(logPath),
+		tea.WithAltScreen(),
+	)
+
+	if _, err := p.Run(); err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+}
