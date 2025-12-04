@@ -46,10 +46,11 @@ type Tab int
 
 const (
 	TabAllEvents Tab = iota
+	TabAlerts
 	TabPlayers
 )
 
-var tabNames = []string{"All Events", "Players"}
+var tabNames = []string{"All Events", "Alerts", "Players"}
 
 // Model is the main application state
 type model struct {
@@ -687,11 +688,25 @@ func (m *model) renderHeader() string {
 		}
 	}
 
+	// Count warnings and errors
+	warningCount := 0
+	errorCount := 0
+	for _, entry := range m.logEntries {
+		switch entry.EventType {
+		case "warning":
+			warningCount++
+		case "error":
+			errorCount++
+		}
+	}
+
 	title := "⛏ Minecraft SIEM - Server Stats"
-	stats := fmt.Sprintf("Online: %s  Offline: %s  Total Events: %d",
+	stats := fmt.Sprintf("Online: %s  Offline: %s  Events: %d  Warnings: %s  Errors: %s",
 		onlineStyle.Render(fmt.Sprintf("%d", onlineCount)),
 		offlineStyle.Render(fmt.Sprintf("%d", offlineCount)),
-		len(m.logEntries))
+		len(m.logEntries),
+		logWarningStyle.Render(fmt.Sprintf("%d", warningCount)),
+		logErrorStyle.Render(fmt.Sprintf("%d", errorCount)))
 
 	header := lipgloss.JoinVertical(lipgloss.Left, title, stats)
 	return headerStyle.Width(m.width).Render(header)
@@ -739,6 +754,8 @@ func (m *model) updateViewportContent() {
 	switch m.activeTab {
 	case TabAllEvents:
 		content = m.renderAllEvents()
+	case TabAlerts:
+		content = m.renderAlerts()
 	case TabPlayers:
 		content = m.renderPlayers()
 	}
@@ -800,6 +817,47 @@ func (m *model) renderAllEvents() string {
 		}
 
 		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, displayMsg))
+	}
+
+	return b.String()
+}
+
+func (m *model) renderAlerts() string {
+	var b strings.Builder
+
+	// Filter to only warnings and errors
+	alertCount := 0
+	for _, entry := range m.logEntries {
+		if entry.EventType == "warning" || entry.EventType == "error" {
+			alertCount++
+		}
+	}
+
+	if alertCount == 0 {
+		b.WriteString("No warnings or errors. Server is running smoothly.\n")
+		return b.String()
+	}
+
+	// Show alerts in chronological order (oldest first)
+	for i := 0; i < len(m.logEntries); i++ {
+		entry := m.logEntries[i]
+
+		// Only show warnings and errors
+		if entry.EventType != "warning" && entry.EventType != "error" {
+			continue
+		}
+
+		timeStr := timestampStyle.Render(entry.Timestamp.Format("2006-01-02 15:04:05"))
+
+		var eventTag string
+		switch entry.EventType {
+		case "warning":
+			eventTag = logWarningStyle.Render("[WARN]   ")
+		case "error":
+			eventTag = logErrorStyle.Render("[ERROR]  ")
+		}
+
+		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, entry.Message))
 	}
 
 	return b.String()
