@@ -1,0 +1,26 @@
+ # Compiled binary
+  minecraftsiem
+
+  # Go build artifacts
+  *.exe
+  *.exe~
+  *.dll
+  *.so
+  *.dylib
+
+  # Test binary
+  *.test
+
+  # Go coverage
+  *.out
+  coverage.html
+
+  # IDE
+  .idea/
+  .vscode/
+  *.swp
+  *.swo
+
+  # OS files
+  .DS_Store
+  Thumbs.db
