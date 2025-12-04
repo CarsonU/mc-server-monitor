@@ -46,11 +46,12 @@ type Tab int
 
 const (
 	TabAllEvents Tab = iota
+	TabChat
 	TabAlerts
 	TabPlayers
 )
 
-var tabNames = []string{"All Events", "Alerts", "Players"}
+var tabNames = []string{"All Events", "Chat", "Alerts", "Players"}
 
 // Model is the main application state
 type model struct {
@@ -262,6 +263,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				command := m.cmdInput.Value()
 				if command != "" {
 					m.cmdInput.SetValue("")
+					// On Chat tab, automatically prepend "say " to send as chat
+					if m.activeTab == TabChat {
+						// Add to local chat log immediately (tellraw doesn't get logged by server)
+						m.logEntries = append(m.logEntries, LogEntry{
+							Timestamp: time.Now(),
+							EventType: "chat",
+							Player:    "Server",
+							Message:   command,
+							Severity:  "info",
+						})
+						m.updateViewportContent()
+						command = "say " + command
+					}
 					return m, sendDockerCommand(m.containerName, command)
 				}
 				return m, nil
@@ -276,10 +290,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "q":
 			return m, tea.Quit
 		case "/":
-			// Enter input mode (only on All Events tab)
-			if m.activeTab == TabAllEvents {
+			// Enter input mode (on All Events or Chat tab)
+			if m.activeTab == TabAllEvents || m.activeTab == TabChat {
 				m.inputActive = true
 				m.cmdInput.Focus()
+				// Set appropriate placeholder based on tab
+				if m.activeTab == TabChat {
+					m.cmdInput.Placeholder = "Enter message..."
+				} else {
+					m.cmdInput.Placeholder = "Enter command (e.g., list, give Player diamond 64)"
+				}
 				return m, textinput.Blink
 			}
 		case " ", "p":
@@ -314,9 +334,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Header: 3 lines, Tab bar: 2 lines, Footer: 2 lines, Input: 2 lines (when on All Events) = 9 lines total
+		// Header: 3 lines, Tab bar: 2 lines, Footer: 2 lines, Input: 2 lines (when on All Events or Chat) = 9 lines total
 		contentHeight := msg.Height - 7
-		if m.activeTab == TabAllEvents {
+		if m.activeTab == TabAllEvents || m.activeTab == TabChat {
 			contentHeight -= 2 // Make room for input field
 		}
 		if contentHeight < 1 {
@@ -622,10 +642,10 @@ func (m model) View() string {
 	tabBarHeight := lipgloss.Height(tabBar)
 	footerHeight := lipgloss.Height(footer)
 
-	// Build input bar for All Events tab
+	// Build input bar for All Events and Chat tabs
 	var inputBar string
 	inputBarHeight := 0
-	if m.activeTab == TabAllEvents {
+	if m.activeTab == TabAllEvents || m.activeTab == TabChat {
 		inputBar = m.renderInputBar()
 		inputBarHeight = lipgloss.Height(inputBar)
 	}
@@ -640,7 +660,7 @@ func (m model) View() string {
 	}
 
 	// Combine all sections
-	if m.activeTab == TabAllEvents {
+	if m.activeTab == TabAllEvents || m.activeTab == TabChat {
 		return lipgloss.JoinVertical(lipgloss.Left,
 			header,
 			tabBar,
@@ -666,6 +686,13 @@ func (m *model) renderInputBar() string {
 		Padding(0, 1).
 		Border(lipgloss.NormalBorder(), true, false, false, false).
 		BorderForeground(colorGreen)
+
+	// Set placeholder based on active tab
+	if m.activeTab == TabChat {
+		m.cmdInput.Placeholder = "Enter message..."
+	} else {
+		m.cmdInput.Placeholder = "Enter command (e.g., list, give Player diamond 64)"
+	}
 
 	var prefix string
 	if m.inputActive {
@@ -738,6 +765,8 @@ func (m *model) renderFooter() string {
 		keys = "Enter: Send  Esc: Cancel"
 	} else if m.activeTab == TabAllEvents {
 		keys = "↑/↓: Scroll  /: Command  Space: Pause  q: Quit" + scrollStatus
+	} else if m.activeTab == TabChat {
+		keys = "↑/↓: Scroll  /: Chat  Space: Pause  q: Quit" + scrollStatus
 	} else {
 		keys = "↑/↓: Scroll  Space: Pause  q: Quit" + scrollStatus
 	}
@@ -754,6 +783,8 @@ func (m *model) updateViewportContent() {
 	switch m.activeTab {
 	case TabAllEvents:
 		content = m.renderAllEvents()
+	case TabChat:
+		content = m.renderChat()
 	case TabAlerts:
 		content = m.renderAlerts()
 	case TabPlayers:
@@ -817,6 +848,53 @@ func (m *model) renderAllEvents() string {
 		}
 
 		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, displayMsg))
+	}
+
+	return b.String()
+}
+
+func (m *model) renderChat() string {
+	var b strings.Builder
+
+	// Filter to chat, join, and leave events
+	chatCount := 0
+	for _, entry := range m.logEntries {
+		if entry.EventType == "chat" || entry.EventType == "join" || entry.EventType == "leave" {
+			chatCount++
+		}
+	}
+
+	if chatCount == 0 {
+		b.WriteString("No chat activity yet.\n")
+		return b.String()
+	}
+
+	// Show chat events in chronological order
+	for i := 0; i < len(m.logEntries); i++ {
+		entry := m.logEntries[i]
+
+		// Only show chat, join, and leave events
+		if entry.EventType != "chat" && entry.EventType != "join" && entry.EventType != "leave" {
+			continue
+		}
+
+		timeStr := timestampStyle.Render(entry.Timestamp.Format("15:04:05"))
+
+		switch entry.EventType {
+		case "chat":
+			b.WriteString(fmt.Sprintf("%s <%s> %s\n",
+				timeStr,
+				playerNameStyle.Render(entry.Player),
+				entry.Message))
+		case "join":
+			b.WriteString(fmt.Sprintf("%s %s\n",
+				timeStr,
+				logJoinStyle.Render(entry.Player+" joined the game")))
+		case "leave":
+			b.WriteString(fmt.Sprintf("%s %s\n",
+				timeStr,
+				logLeaveStyle.Render(entry.Player+" left the game")))
+		}
 	}
 
 	return b.String()
