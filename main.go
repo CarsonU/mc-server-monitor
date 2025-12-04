@@ -1003,12 +1003,22 @@ func (m *model) renderAlerts() string {
 
 		timeStr := timestampStyle.Render(entry.Timestamp.Format("15:04:05"))
 
+		makeTag := func(label string, bg lipgloss.Color) string {
+			return lipgloss.NewStyle().
+				Foreground(colorBase).
+				Background(bg).
+				Bold(true).
+				Width(8).
+				Align(lipgloss.Center).
+				Render(label)
+		}
+
 		var eventTag string
 		switch entry.EventType {
 		case "warning":
-			eventTag = lipgloss.NewStyle().Foreground(colorBase).Background(colorYellow).Bold(true).Padding(0, 1).Render("WARN")
+			eventTag = makeTag("WARN", colorYellow)
 		case "error":
-			eventTag = lipgloss.NewStyle().Foreground(colorBase).Background(colorRed).Bold(true).Padding(0, 1).Render("ERROR")
+			eventTag = makeTag("ERROR", colorRed)
 		}
 
 		msgStyle := lipgloss.NewStyle().Foreground(colorText)
