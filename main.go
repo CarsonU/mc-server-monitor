@@ -595,7 +595,7 @@ func (m *model) processLogLine(line string) {
 			Timestamp: now,
 			EventType: "death",
 			Player:    playerName,
-			Message:   matches[0], // Full death message
+			Message:   matches[2], // Death cause (e.g., "was slain by Zombie")
 			Severity:  "info",
 		})
 	} else if matches := chatPattern.FindStringSubmatch(line); len(matches) > 2 {
@@ -880,7 +880,7 @@ func (m *model) renderAllEvents() string {
 			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" left the game")
 		case "death":
 			eventTag = makeTag("DEATH", colorPeach)
-			displayMsg = msgStyle.Render(entry.Message)
+			displayMsg = playerNameStyle.Render(entry.Player) + " " + logDeathStyle.Render(entry.Message)
 		case "chat":
 			eventTag = makeTag("CHAT", colorSky)
 			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(": "+entry.Message)
@@ -913,10 +913,10 @@ func (m *model) renderAllEvents() string {
 func (m *model) renderChat() string {
 	var b strings.Builder
 
-	// Filter to chat, join, and leave events
+	// Filter to chat, join, leave, and death events
 	chatCount := 0
 	for _, entry := range m.logEntries {
-		if entry.EventType == "chat" || entry.EventType == "join" || entry.EventType == "leave" {
+		if entry.EventType == "chat" || entry.EventType == "join" || entry.EventType == "leave" || entry.EventType == "death" {
 			chatCount++
 		}
 	}
@@ -934,8 +934,8 @@ func (m *model) renderChat() string {
 	for i := 0; i < len(m.logEntries); i++ {
 		entry := m.logEntries[i]
 
-		// Only show chat, join, and leave events
-		if entry.EventType != "chat" && entry.EventType != "join" && entry.EventType != "leave" {
+		// Only show chat, join, leave, and death events
+		if entry.EventType != "chat" && entry.EventType != "join" && entry.EventType != "leave" && entry.EventType != "death" {
 			continue
 		}
 
@@ -960,6 +960,12 @@ func (m *model) renderChat() string {
 				timeStr,
 				lipgloss.NewStyle().Foreground(colorRed).Render("←"),
 				logLeaveStyle.Render(entry.Player+" left the game")))
+		case "death":
+			b.WriteString(fmt.Sprintf("%s %s %s %s\n",
+				timeStr,
+				lipgloss.NewStyle().Foreground(colorPeach).Render("☠"),
+				playerNameStyle.Render(entry.Player),
+				logDeathStyle.Render(entry.Message)))
 		}
 	}
 
