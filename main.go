@@ -115,93 +115,109 @@ var (
 	warningPattern = regexp.MustCompile(`\[.*?\] \[.*?/WARN\] \[.*?\]: (.+)`)
 	errorPattern   = regexp.MustCompile(`\[.*?\] \[.*?/ERROR\] \[.*?\]: (.+)`)
 
-	// Color palette
-	colorBackground = lipgloss.Color("#1a1a1a")
-	colorGreen      = lipgloss.Color("#00FF00")
-	colorRed        = lipgloss.Color("#FF6B6B")
-	colorGray       = lipgloss.Color("#808080")
-	colorWhite      = lipgloss.Color("#FFFFFF")
-	colorDarkGray   = lipgloss.Color("#2a2a2a")
+	// Catppuccin Mocha color palette
+	colorBase     = lipgloss.Color("#1e1e2e") // Main background
+	colorMantle   = lipgloss.Color("#181825") // Darker background
+	colorSurface0 = lipgloss.Color("#313244") // Surface
+	colorSurface1 = lipgloss.Color("#45475a") // Lighter surface
+	colorSurface2 = lipgloss.Color("#585b70") // Even lighter
+	colorText     = lipgloss.Color("#cdd6f4") // Main text
+	colorSubtext0 = lipgloss.Color("#a6adc8") // Muted text
+	colorSubtext1 = lipgloss.Color("#bac2de") // Slightly muted
+	colorRed      = lipgloss.Color("#f38ba8")
+	colorGreen    = lipgloss.Color("#a6e3a1")
+	colorYellow   = lipgloss.Color("#f9e2af")
+	colorBlue     = lipgloss.Color("#89b4fa")
+	colorMauve    = lipgloss.Color("#cba6f7") // Purple
+	colorPeach    = lipgloss.Color("#fab387") // Orange
+	colorTeal     = lipgloss.Color("#94e2d5")
+	colorSky      = lipgloss.Color("#89dceb")
+	colorLavender = lipgloss.Color("#b4befe")
 
 	// Styles
 	headerStyle = lipgloss.NewStyle().
-		Background(colorDarkGray).
-		Foreground(colorWhite).
-		Bold(true).
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder(), false, false, true, false).
-		BorderForeground(colorGreen)
+			Background(colorMantle).
+			Foreground(colorText).
+			Bold(true).
+			Padding(1, 2).
+			Border(lipgloss.RoundedBorder(), false, false, true, false).
+			BorderForeground(colorSurface2)
 
 	tabStyle = lipgloss.NewStyle().
-		Foreground(colorGray).
-		Background(colorDarkGray).
-		Padding(0, 2)
+			Foreground(colorSubtext0).
+			Background(colorSurface0).
+			Padding(0, 3)
 
 	activeTabStyle = lipgloss.NewStyle().
-		Foreground(colorGreen).
-		Background(colorBackground).
-		Bold(true).
-		Padding(0, 2).
-		Border(lipgloss.NormalBorder(), false, false, true, false).
-		BorderForeground(colorGreen)
+			Foreground(colorBase).
+			Background(colorLavender).
+			Bold(true).
+			Padding(0, 3)
 
 	tabBarStyle = lipgloss.NewStyle().
-		Background(colorDarkGray).
-		Border(lipgloss.NormalBorder(), false, false, true, false).
-		BorderForeground(colorGreen)
+			Background(colorSurface0).
+			Padding(0, 1)
 
 	contentStyle = lipgloss.NewStyle().
-		Background(colorBackground).
-		Foreground(colorWhite).
-		Padding(1, 2)
+			Background(colorBase).
+			Foreground(colorText).
+			Padding(1, 2)
 
 	footerStyle = lipgloss.NewStyle().
-		Background(colorDarkGray).
-		Foreground(colorGray).
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder(), true, false, false, false).
-		BorderForeground(colorGreen)
+			Background(colorMantle).
+			Foreground(colorSubtext0).
+			Padding(0, 2).
+			Border(lipgloss.RoundedBorder(), true, false, false, false).
+			BorderForeground(colorSurface2)
 
 	onlineStyle = lipgloss.NewStyle().
-		Foreground(colorGreen).
-		Bold(true)
+			Foreground(colorGreen).
+			Bold(true)
 
 	offlineStyle = lipgloss.NewStyle().
-		Foreground(colorRed)
+			Foreground(colorRed)
 
 	// Event-specific styles
 	logJoinStyle = lipgloss.NewStyle().
-		Foreground(colorGreen)
+			Foreground(colorGreen)
 
 	logLeaveStyle = lipgloss.NewStyle().
-		Foreground(colorRed)
+			Foreground(colorRed)
 
 	logDeathStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#FFB347")) // Orange
+			Foreground(colorPeach)
 
 	logChatStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#87CEEB")) // Sky blue
+			Foreground(colorSky)
 
 	logCommandStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#9370DB")) // Purple
+			Foreground(colorMauve)
 
 	logServerStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#FFD700")) // Gold
+			Foreground(colorYellow)
 
 	logWarningStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#FFFF00")). // Yellow
-		Bold(true)
+			Foreground(colorYellow).
+			Bold(true)
 
 	logErrorStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#FF0000")). // Red
-		Bold(true)
+			Foreground(colorRed).
+			Bold(true)
 
 	timestampStyle = lipgloss.NewStyle().
-		Foreground(colorGray)
+			Foreground(colorSubtext0)
 
 	playerNameStyle = lipgloss.NewStyle().
-		Foreground(colorWhite).
-		Bold(true)
+			Foreground(colorLavender).
+			Bold(true)
+
+	// Table styles
+	tableHeaderStyle = lipgloss.NewStyle().
+				Foreground(colorLavender).
+				Bold(true)
+
+	tableBorderStyle = lipgloss.NewStyle().
+				Foreground(colorSurface2)
 )
 
 func initialModel(logPath string) model {
@@ -681,11 +697,11 @@ func (m model) View() string {
 // renderInputBar renders the command input field
 func (m *model) renderInputBar() string {
 	inputStyle := lipgloss.NewStyle().
-		Background(colorDarkGray).
-		Foreground(colorWhite).
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder(), true, false, false, false).
-		BorderForeground(colorGreen)
+		Background(colorSurface0).
+		Foreground(colorText).
+		Padding(0, 2).
+		Border(lipgloss.RoundedBorder(), true, false, false, false).
+		BorderForeground(colorSurface2)
 
 	// Set placeholder based on active tab
 	if m.activeTab == TabChat {
@@ -696,9 +712,9 @@ func (m *model) renderInputBar() string {
 
 	var prefix string
 	if m.inputActive {
-		prefix = logCommandStyle.Render("> ")
+		prefix = lipgloss.NewStyle().Foreground(colorLavender).Bold(true).Render("❯ ")
 	} else {
-		prefix = timestampStyle.Render("/ ")
+		prefix = lipgloss.NewStyle().Foreground(colorSubtext0).Render("/ ")
 	}
 
 	return inputStyle.Width(m.width).Render(prefix + m.cmdInput.View())
@@ -727,13 +743,23 @@ func (m *model) renderHeader() string {
 		}
 	}
 
-	title := "⛏ Minecraft SIEM - Server Stats"
-	stats := fmt.Sprintf("Online: %s  Offline: %s  Events: %d  Warnings: %s  Errors: %s",
-		onlineStyle.Render(fmt.Sprintf("%d", onlineCount)),
-		offlineStyle.Render(fmt.Sprintf("%d", offlineCount)),
-		len(m.logEntries),
-		logWarningStyle.Render(fmt.Sprintf("%d", warningCount)),
-		logErrorStyle.Render(fmt.Sprintf("%d", errorCount)))
+	// Title with styled icon
+	titleStyle := lipgloss.NewStyle().Foreground(colorLavender).Bold(true)
+	title := titleStyle.Render("⛏ Minecraft Server Monitor")
+
+	// Stats with colored indicators
+	statsStyle := lipgloss.NewStyle().Foreground(colorSubtext1)
+	stats := fmt.Sprintf("%s %s   %s %s   %s %s   %s %s   %s %s",
+		onlineStyle.Render("●"),
+		statsStyle.Render(fmt.Sprintf("%d online", onlineCount)),
+		offlineStyle.Render("●"),
+		statsStyle.Render(fmt.Sprintf("%d offline", offlineCount)),
+		lipgloss.NewStyle().Foreground(colorBlue).Render("●"),
+		statsStyle.Render(fmt.Sprintf("%d events", len(m.logEntries))),
+		logWarningStyle.Render("●"),
+		statsStyle.Render(fmt.Sprintf("%d warnings", warningCount)),
+		logErrorStyle.Render("●"),
+		statsStyle.Render(fmt.Sprintf("%d errors", errorCount)))
 
 	header := lipgloss.JoinVertical(lipgloss.Left, title, stats)
 	return headerStyle.Width(m.width).Render(header)
@@ -753,22 +779,40 @@ func (m *model) renderTabBar() string {
 }
 
 func (m *model) renderFooter() string {
-	scrollStatus := ""
+	keyStyle := lipgloss.NewStyle().Foreground(colorLavender)
+	sepStyle := lipgloss.NewStyle().Foreground(colorSurface2)
+	descStyle := lipgloss.NewStyle().Foreground(colorSubtext0)
+
+	sep := sepStyle.Render(" │ ")
+
+	var scrollStatus string
 	if m.autoScroll {
-		scrollStatus = logJoinStyle.Render(" [AUTO]")
+		scrollStatus = lipgloss.NewStyle().Foreground(colorGreen).Render("● ") + descStyle.Render("Auto-scroll")
 	} else {
-		scrollStatus = logLeaveStyle.Render(" [PAUSED]")
+		scrollStatus = lipgloss.NewStyle().Foreground(colorYellow).Render("● ") + descStyle.Render("Paused")
 	}
 
 	var keys string
 	if m.inputActive {
-		keys = "Enter: Send  Esc: Cancel"
+		keys = keyStyle.Render("Enter") + descStyle.Render(" Send") + sep +
+			keyStyle.Render("Esc") + descStyle.Render(" Cancel")
 	} else if m.activeTab == TabAllEvents {
-		keys = "↑/↓: Scroll  /: Command  Space: Pause  q: Quit" + scrollStatus
+		keys = keyStyle.Render("↑↓") + descStyle.Render(" Scroll") + sep +
+			keyStyle.Render("/") + descStyle.Render(" Command") + sep +
+			keyStyle.Render("Space") + descStyle.Render(" Pause") + sep +
+			keyStyle.Render("q") + descStyle.Render(" Quit") + sep +
+			scrollStatus
 	} else if m.activeTab == TabChat {
-		keys = "↑/↓: Scroll  /: Chat  Space: Pause  q: Quit" + scrollStatus
+		keys = keyStyle.Render("↑↓") + descStyle.Render(" Scroll") + sep +
+			keyStyle.Render("/") + descStyle.Render(" Chat") + sep +
+			keyStyle.Render("Space") + descStyle.Render(" Pause") + sep +
+			keyStyle.Render("q") + descStyle.Render(" Quit") + sep +
+			scrollStatus
 	} else {
-		keys = "↑/↓: Scroll  Space: Pause  q: Quit" + scrollStatus
+		keys = keyStyle.Render("↑↓") + descStyle.Render(" Scroll") + sep +
+			keyStyle.Render("Space") + descStyle.Render(" Pause") + sep +
+			keyStyle.Render("q") + descStyle.Render(" Quit") + sep +
+			scrollStatus
 	}
 
 	return footerStyle.Width(m.width).Render(keys)
@@ -803,48 +847,61 @@ func (m *model) renderAllEvents() string {
 	var b strings.Builder
 
 	if len(m.logEntries) == 0 {
-		b.WriteString("No events yet. Monitoring server activity...\n")
+		emptyStyle := lipgloss.NewStyle().Foreground(colorSubtext0).Italic(true)
+		b.WriteString(emptyStyle.Render("No events yet. Monitoring server activity..."))
+		b.WriteString("\n")
 		return b.String()
 	}
 
 	// Show all events in chronological order (oldest first)
+	// Tag style helper - all tags are 6 chars wide for alignment
+	makeTag := func(label string, bg lipgloss.Color) string {
+		return lipgloss.NewStyle().
+			Foreground(colorBase).
+			Background(bg).
+			Width(8).
+			Align(lipgloss.Center).
+			Render(label)
+	}
+
 	for i := 0; i < len(m.logEntries); i++ {
 		entry := m.logEntries[i]
-		timeStr := timestampStyle.Render(entry.Timestamp.Format("2006-01-02 15:04:05"))
+		timeStr := timestampStyle.Render(entry.Timestamp.Format("15:04:05"))
 
 		var eventTag, displayMsg string
+		msgStyle := lipgloss.NewStyle().Foreground(colorText)
 
 		switch entry.EventType {
 		case "join":
-			eventTag = logJoinStyle.Render("[JOIN]   ")
-			displayMsg = playerNameStyle.Render(entry.Player) + " joined the game"
+			eventTag = makeTag("JOIN", colorGreen)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" joined the game")
 		case "leave":
-			eventTag = logLeaveStyle.Render("[LEAVE]  ")
-			displayMsg = playerNameStyle.Render(entry.Player) + " left the game"
+			eventTag = makeTag("LEAVE", colorRed)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" left the game")
 		case "death":
-			eventTag = logDeathStyle.Render("[DEATH]  ")
-			displayMsg = entry.Message
+			eventTag = makeTag("DEATH", colorPeach)
+			displayMsg = msgStyle.Render(entry.Message)
 		case "chat":
-			eventTag = logChatStyle.Render("[CHAT]   ")
-			displayMsg = playerNameStyle.Render(entry.Player) + ": " + entry.Message
+			eventTag = makeTag("CHAT", colorSky)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(": "+entry.Message)
 		case "command":
-			eventTag = logCommandStyle.Render("[CMD]    ")
-			displayMsg = playerNameStyle.Render(entry.Player) + " executed: " + entry.Message
+			eventTag = makeTag("CMD", colorMauve)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" → "+entry.Message)
 		case "server":
-			eventTag = logServerStyle.Render("[SERVER] ")
-			displayMsg = entry.Message
+			eventTag = makeTag("SERVER", colorYellow)
+			displayMsg = msgStyle.Render(entry.Message)
 		case "warning":
-			eventTag = logWarningStyle.Render("[WARN]   ")
-			displayMsg = entry.Message
+			eventTag = makeTag("WARN", colorYellow)
+			displayMsg = logWarningStyle.Render(entry.Message)
 		case "error":
-			eventTag = logErrorStyle.Render("[ERROR]  ")
-			displayMsg = entry.Message
+			eventTag = makeTag("ERROR", colorRed)
+			displayMsg = logErrorStyle.Render(entry.Message)
 		case "rcon":
-			eventTag = logCommandStyle.Render("[RCON]   ")
-			displayMsg = entry.Message
+			eventTag = makeTag("RCON", colorMauve)
+			displayMsg = msgStyle.Render(entry.Message)
 		default:
-			eventTag = "[UNKNOWN]"
-			displayMsg = entry.Message
+			eventTag = makeTag("???", colorSurface2)
+			displayMsg = msgStyle.Render(entry.Message)
 		}
 
 		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, displayMsg))
@@ -865,9 +922,13 @@ func (m *model) renderChat() string {
 	}
 
 	if chatCount == 0 {
-		b.WriteString("No chat activity yet.\n")
+		emptyStyle := lipgloss.NewStyle().Foreground(colorSubtext0).Italic(true)
+		b.WriteString(emptyStyle.Render("No chat activity yet."))
+		b.WriteString("\n")
 		return b.String()
 	}
+
+	msgStyle := lipgloss.NewStyle().Foreground(colorText)
 
 	// Show chat events in chronological order
 	for i := 0; i < len(m.logEntries); i++ {
@@ -882,17 +943,22 @@ func (m *model) renderChat() string {
 
 		switch entry.EventType {
 		case "chat":
-			b.WriteString(fmt.Sprintf("%s <%s> %s\n",
+			bracket := lipgloss.NewStyle().Foreground(colorSubtext0)
+			b.WriteString(fmt.Sprintf("%s %s%s%s %s\n",
 				timeStr,
+				bracket.Render("<"),
 				playerNameStyle.Render(entry.Player),
-				entry.Message))
+				bracket.Render(">"),
+				msgStyle.Render(entry.Message)))
 		case "join":
-			b.WriteString(fmt.Sprintf("%s %s\n",
+			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
+				lipgloss.NewStyle().Foreground(colorGreen).Render("→"),
 				logJoinStyle.Render(entry.Player+" joined the game")))
 		case "leave":
-			b.WriteString(fmt.Sprintf("%s %s\n",
+			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
+				lipgloss.NewStyle().Foreground(colorRed).Render("←"),
 				logLeaveStyle.Render(entry.Player+" left the game")))
 		}
 	}
@@ -912,7 +978,11 @@ func (m *model) renderAlerts() string {
 	}
 
 	if alertCount == 0 {
-		b.WriteString("No warnings or errors. Server is running smoothly.\n")
+		successStyle := lipgloss.NewStyle().Foreground(colorGreen)
+		emptyStyle := lipgloss.NewStyle().Foreground(colorSubtext0).Italic(true)
+		b.WriteString(successStyle.Render("✓ "))
+		b.WriteString(emptyStyle.Render("No warnings or errors. Server is running smoothly."))
+		b.WriteString("\n")
 		return b.String()
 	}
 
@@ -925,17 +995,18 @@ func (m *model) renderAlerts() string {
 			continue
 		}
 
-		timeStr := timestampStyle.Render(entry.Timestamp.Format("2006-01-02 15:04:05"))
+		timeStr := timestampStyle.Render(entry.Timestamp.Format("15:04:05"))
 
 		var eventTag string
 		switch entry.EventType {
 		case "warning":
-			eventTag = logWarningStyle.Render("[WARN]   ")
+			eventTag = lipgloss.NewStyle().Foreground(colorBase).Background(colorYellow).Bold(true).Padding(0, 1).Render("WARN")
 		case "error":
-			eventTag = logErrorStyle.Render("[ERROR]  ")
+			eventTag = lipgloss.NewStyle().Foreground(colorBase).Background(colorRed).Bold(true).Padding(0, 1).Render("ERROR")
 		}
 
-		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, entry.Message))
+		msgStyle := lipgloss.NewStyle().Foreground(colorText)
+		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, msgStyle.Render(entry.Message)))
 	}
 
 	return b.String()
@@ -945,20 +1016,41 @@ func (m *model) renderPlayers() string {
 	var b strings.Builder
 
 	if len(m.players) == 0 {
-		b.WriteString("No players tracked yet.\n")
+		emptyStyle := lipgloss.NewStyle().Foreground(colorSubtext0).Italic(true)
+		b.WriteString(emptyStyle.Render("No players tracked yet."))
+		b.WriteString("\n")
 		return b.String()
 	}
 
-	// Table header
-	b.WriteString(lipgloss.NewStyle().Bold(true).Render("PLAYER STATISTICS"))
+	// Table title
+	titleStyle := lipgloss.NewStyle().Foreground(colorLavender).Bold(true)
+	b.WriteString(titleStyle.Render("Player Statistics"))
 	b.WriteString("\n\n")
 
-	// Column headers with fixed widths
-	header := fmt.Sprintf("%-20s %-10s %-15s %-20s %-12s %-12s %-12s",
-		"USERNAME", "STATUS", "PLAYTIME", "LAST SEEN", "CONNECTIONS", "CHAT", "CMDS")
-	b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(colorGreen).Render(header))
+	// Column headers
+	headerStyle := lipgloss.NewStyle().Foreground(colorSubtext0).Bold(true)
+	borderStyle := lipgloss.NewStyle().Foreground(colorSurface2)
+
+	// Fixed column widths
+	colPlayer := 18
+	colStatus := 10
+	colPlaytime := 12
+	colLastSeen := 14
+	colJoins := 7
+	colChat := 7
+	colCmds := 7
+
+	header := fmt.Sprintf("  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+		colPlayer, "Player",
+		colStatus, "Status",
+		colPlaytime, "Playtime",
+		colLastSeen, "Last Seen",
+		colJoins, "Joins",
+		colChat, "Chat",
+		colCmds, "Cmds")
+	b.WriteString(headerStyle.Render(header))
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat("─", 113)) // Separator line
+	b.WriteString(borderStyle.Render("  " + strings.Repeat("─", colPlayer+colStatus+colPlaytime+colLastSeen+colJoins+colChat+colCmds+12)))
 	b.WriteString("\n")
 
 	// Sort players: online first, then alphabetically within each group
@@ -985,10 +1077,20 @@ func (m *model) renderPlayers() string {
 	for _, name := range playerNames {
 		p := m.players[name]
 
-		// Status
-		status := "Offline"
+		// Player name (fixed width, styled after padding)
+		playerName := fmt.Sprintf("%-*s", colPlayer, truncateString(p.Name, colPlayer))
 		if p.IsOnline {
-			status = "Online"
+			playerName = lipgloss.NewStyle().Foreground(colorLavender).Bold(true).Render(playerName)
+		} else {
+			playerName = lipgloss.NewStyle().Foreground(colorText).Render(playerName)
+		}
+
+		// Status (fixed width with dot)
+		var statusStr string
+		if p.IsOnline {
+			statusStr = onlineStyle.Render("●") + " " + lipgloss.NewStyle().Foreground(colorText).Render(fmt.Sprintf("%-*s", colStatus-2, "Online"))
+		} else {
+			statusStr = offlineStyle.Render("●") + " " + lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colStatus-2, "Offline"))
 		}
 
 		// Read playtime from Minecraft stats file
@@ -999,41 +1101,44 @@ func (m *model) renderPlayers() string {
 			currentSession := time.Since(p.JoinedAt)
 			totalPlaytime += currentSession
 		}
-		playtimeStr := formatDuration(totalPlaytime)
+		playtimeStr := lipgloss.NewStyle().Foreground(colorTeal).Render(fmt.Sprintf("%-*s", colPlaytime, formatDuration(totalPlaytime)))
 
-		// Last seen
+		// Last seen (fixed width)
 		var lastSeenStr string
 		if p.IsOnline {
-			lastSeenStr = "Now"
+			lastSeenStr = lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("%-*s", colLastSeen, "Now"))
+		} else if !p.LastSeen.IsZero() {
+			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, p.LastSeen.Format("Jan 02 15:04")))
 		} else {
-			lastSeenStr = p.LastSeen.Format("Jan 02 15:04")
+			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, "Unknown"))
 		}
 
-		// Apply status color to status column only
-		if p.IsOnline {
-			b.WriteString(fmt.Sprintf("%-20s %s %-15s %-20s %-12d %-12d %-12d\n",
-				p.Name,
-				onlineStyle.Render(fmt.Sprintf("%-10s", status)),
-				playtimeStr,
-				lastSeenStr,
-				p.TotalJoins,
-				p.ChatMessageCount,
-				p.CommandCount,
-			))
-		} else {
-			b.WriteString(fmt.Sprintf("%-20s %s %-15s %-20s %-12d %-12d %-12d\n",
-				p.Name,
-				offlineStyle.Render(fmt.Sprintf("%-10s", status)),
-				playtimeStr,
-				lastSeenStr,
-				p.TotalJoins,
-				p.ChatMessageCount,
-				p.CommandCount,
-			))
-		}
+		// Stats (fixed width)
+		statStyle := lipgloss.NewStyle().Foreground(colorSubtext1)
+		joinsStr := statStyle.Render(fmt.Sprintf("%-*d", colJoins, p.TotalJoins))
+		chatStr := statStyle.Render(fmt.Sprintf("%-*d", colChat, p.ChatMessageCount))
+		cmdsStr := statStyle.Render(fmt.Sprintf("%-*d", colCmds, p.CommandCount))
+
+		b.WriteString(fmt.Sprintf("  %s  %s  %s  %s  %s  %s  %s\n",
+			playerName,
+			statusStr,
+			playtimeStr,
+			lastSeenStr,
+			joinsStr,
+			chatStr,
+			cmdsStr,
+		))
 	}
 
 	return b.String()
+}
+
+// truncateString truncates a string to maxLen and adds ellipsis if needed
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen-1] + "…"
 }
 
 // formatDuration formats a time.Duration into a human-readable string
