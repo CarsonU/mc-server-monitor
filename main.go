@@ -46,12 +46,12 @@ type Tab int
 
 const (
 	TabAllEvents Tab = iota
-	TabChat
 	TabAlerts
 	TabPlayers
+	TabChat
 )
 
-var tabNames = []string{"All Events", "Chat", "Alerts", "Players"}
+var tabNames = []string{"All Events", "Alerts", "Players", "Chat"}
 
 // Model is the main application state
 type model struct {
