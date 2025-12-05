@@ -59,7 +59,8 @@ type model struct {
 	logEntries   []LogEntry
 	viewport     viewport.Model
 	logPath      string
-	statsPath    string // Path to world/stats directory for reading Minecraft statistics
+	statsPath    string    // Path to world/stats directory for reading Minecraft statistics
+	logFileDate  time.Time // Date portion for parsing log timestamps
 	ready        bool
 	statusMsg    string
 	width        int
@@ -92,6 +93,9 @@ type cmdResponseMsg struct {
 
 var (
 	// Regex patterns for Minecraft log parsing
+	// Timestamp pattern - extracts full timestamp from log lines (e.g., [04Dec2025 19:21:26.945])
+	timestampPattern = regexp.MustCompile(`^\[(\d{2}\w{3}\d{4} \d{2}:\d{2}:\d{2})\.\d+\]`)
+
 	// UUID pattern - captures player UUID from login authentication
 	uuidPattern = regexp.MustCompile(`\[.*?\] \[.*?/INFO\] \[.*?\]: UUID of player (.+?) is ([0-9a-f-]+)`)
 
@@ -247,6 +251,14 @@ func initialModel(config Config) model {
 	// Load historical players from stats directory
 	players := loadHistoricalPlayers(statsPath, serverRoot)
 
+	// Get log file modification date for timestamp parsing
+	var logFileDate time.Time
+	if info, err := os.Stat(config.LogPath); err == nil {
+		logFileDate = info.ModTime()
+	} else {
+		logFileDate = time.Now()
+	}
+
 	// Initialize command input
 	ti := textinput.New()
 	ti.Placeholder = "Enter command (e.g., list, say hello, give Player diamond 64)"
@@ -258,6 +270,7 @@ func initialModel(config Config) model {
 		logEntries:    []LogEntry{},
 		logPath:       config.LogPath,
 		statsPath:     statsPath,
+		logFileDate:   logFileDate,
 		statusMsg:     fmt.Sprintf("Loaded %d players, monitoring %s", len(players), config.LogPath),
 		logChan:       make(chan string, 100),
 		activeTab:     TabAllEvents,
@@ -520,8 +533,20 @@ func loadHistoricalPlayers(statsPath, serverRoot string) map[string]*Player {
 	return players
 }
 
+// parseLogTimestamp extracts timestamp from a log line.
+// Log format: [04Dec2025 19:21:26.945] ... Returns current time if parsing fails.
+func (m *model) parseLogTimestamp(line string) time.Time {
+	if matches := timestampPattern.FindStringSubmatch(line); len(matches) > 1 {
+		// Format: 04Dec2025 19:21:26
+		if parsed, err := time.ParseInLocation("02Jan2006 15:04:05", matches[1], time.Local); err == nil {
+			return parsed
+		}
+	}
+	return time.Now()
+}
+
 func (m *model) processLogLine(line string) {
-	now := time.Now()
+	now := m.parseLogTimestamp(line)
 
 	// Check for UUID login (happens before "joined the game")
 	// This captures the player's UUID for stats file lookup
@@ -574,7 +599,6 @@ func (m *model) processLogLine(line string) {
 				Name:             playerName,
 				IsOnline:         true,
 				JoinedAt:         now,
-				LastSeen:         now,
 				TotalJoins:       1,
 				TotalPlaytime:    0,
 				ChatMessageCount: 0,
@@ -1171,7 +1195,7 @@ func (m *model) renderPlayers() string {
 	colPlayer := 16
 	colStatus := 10
 	colPlaytime := 10
-	colLastSeen := 14
+	colLastSeen := 16
 	colDeaths := 7
 	colChat := 6
 	colCmds := 6
@@ -1245,9 +1269,9 @@ func (m *model) renderPlayers() string {
 		if p.IsOnline {
 			lastSeenStr = lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("%-*s", colLastSeen, "Now"))
 		} else if !p.LastSeen.IsZero() {
-			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, p.LastSeen.Format("Jan 02 15:04")))
+			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, p.LastSeen.Format("01/02/06 3:04PM")))
 		} else {
-			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, "Unknown"))
+			lastSeenStr = lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colLastSeen, "N/A"))
 		}
 
 		// Stats (fixed width)
