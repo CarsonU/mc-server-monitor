@@ -55,13 +55,12 @@ var tabNames = []string{"All Events", "Alerts", "Players", "Chat"}
 
 // Model is the main application state
 type model struct {
-	players      map[string]*Player
-	logEntries   []LogEntry
-	viewport     viewport.Model
-	logPath      string
-	statsPath    string    // Path to world/stats directory for reading Minecraft statistics
-	logFileDate  time.Time // Date portion for parsing log timestamps
-	ready        bool
+	players    map[string]*Player
+	logEntries []LogEntry
+	viewport   viewport.Model
+	logPath    string
+	statsPath  string // Path to world/stats directory for reading Minecraft statistics
+	ready      bool
 	statusMsg    string
 	width        int
 	height       int
@@ -251,14 +250,6 @@ func initialModel(config Config) model {
 	// Load historical players from stats directory
 	players := loadHistoricalPlayers(statsPath, serverRoot)
 
-	// Get log file modification date for timestamp parsing
-	var logFileDate time.Time
-	if info, err := os.Stat(config.LogPath); err == nil {
-		logFileDate = info.ModTime()
-	} else {
-		logFileDate = time.Now()
-	}
-
 	// Initialize command input
 	ti := textinput.New()
 	ti.Placeholder = "Enter command (e.g., list, say hello, give Player diamond 64)"
@@ -266,12 +257,11 @@ func initialModel(config Config) model {
 	ti.Width = 80
 
 	return model{
-		players:       players,
-		logEntries:    []LogEntry{},
-		logPath:       config.LogPath,
-		statsPath:     statsPath,
-		logFileDate:   logFileDate,
-		statusMsg:     fmt.Sprintf("Loaded %d players, monitoring %s", len(players), config.LogPath),
+		players:    players,
+		logEntries: []LogEntry{},
+		logPath:    config.LogPath,
+		statsPath:  statsPath,
+		statusMsg:  fmt.Sprintf("Loaded %d players, monitoring %s", len(players), config.LogPath),
 		logChan:       make(chan string, 100),
 		activeTab:     TabAllEvents,
 		autoScroll:    true, // Start with auto-scroll enabled
