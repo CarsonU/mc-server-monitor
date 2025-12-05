@@ -22,7 +22,7 @@ import (
 // Player represents a Minecraft player
 type Player struct {
 	Name             string
-	UUID             string        // Player UUID for stats file lookup
+	UUID             string // Player UUID for stats file lookup
 	IsOnline         bool
 	LastSeen         time.Time
 	JoinedAt         time.Time
@@ -96,11 +96,16 @@ var (
 	uuidPattern = regexp.MustCompile(`\[.*?\] \[.*?/INFO\] \[.*?\]: UUID of player (.+?) is ([0-9a-f-]+)`)
 
 	// Player events
-	joinPattern  = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) joined the game`)
-	leavePattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) left the game`)
+	joinPattern       = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) joined the game`)
+	leavePattern      = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) left the game`)
+	loginPattern      = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?)\[/([^\]]+)\] logged in with entity id (\d+) at \(([^)]+)\)`)
+	disconnectPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) lost connection: (.+)`)
 
 	// Death events - match various death messages
-	deathPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) (was .+|died|drowned|suffocated|blew up|fell|burned|hit the ground too hard)`)
+	deathPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) (was .+|died|drowned|suffocated|blew up|fell|burned|hit the ground too hard|went .+|walked .+|tried .+|discovered .+|froze .+|starved|withered away|experienced .+)`)
+
+	// Advancements
+	advancementPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (.+?) has (made the advancement|completed the challenge|reached the goal) \[(.+?)\]`)
 
 	// Chat messages
 	chatPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: <(.+?)> (.+)`)
@@ -108,12 +113,24 @@ var (
 	// Commands
 	commandPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: \[(.+?): (.+?)\]`)
 
+	// Teleportation
+	teleportPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: Teleported (.+?) to (.+)`)
+
+	// Gamemode changes
+	gamemodePattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: Set (.+?)'s game mode to (.+)`)
+
+	// Admin actions (op, deop, ban, whitelist, kick)
+	adminPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (Made .+? a server operator|Made .+? no longer a server operator|Banned .+|Unbanned .+|Added .+? to the whitelist|Removed .+? from the whitelist|Kicked .+)`)
+
 	// Server lifecycle
 	serverPattern = regexp.MustCompile(`\[.*?\] \[Server thread/INFO\] \[.*?\]: (Done|Starting|Stopping|Saving|Saved the (?:game|world)).*`)
 
 	// Warnings and Errors (PRIORITY)
 	warningPattern = regexp.MustCompile(`\[.*?\] \[.*?/WARN\] \[.*?\]: (.+)`)
 	errorPattern   = regexp.MustCompile(`\[.*?\] \[.*?/ERROR\] \[.*?\]: (.+)`)
+
+	// Catch-all for other INFO messages
+	infoPattern = regexp.MustCompile(`\[.*?\] \[.*?/INFO\] \[.*?\]: (.+)`)
 
 	// Catppuccin Mocha color palette
 	colorBase     = lipgloss.Color("#1e1e2e") // Main background
@@ -485,8 +502,8 @@ func loadHistoricalPlayers(statsPath, serverRoot string) map[string]*Player {
 			name = uuid[:8] + "..."
 		}
 
-		// Read playtime from stats file
-		playtime := readPlayerStats(statsPath, uuid)
+		// Read stats from stats file
+		stats := readPlayerStats(statsPath, uuid)
 
 		// Create player entry
 		players[name] = &Player{
@@ -494,7 +511,7 @@ func loadHistoricalPlayers(statsPath, serverRoot string) map[string]*Player {
 			UUID:             uuid,
 			IsOnline:         false,
 			TotalJoins:       0, // Unknown from stats
-			TotalPlaytime:    playtime,
+			TotalPlaytime:    stats.Playtime,
 			ChatMessageCount: 0,
 			CommandCount:     0,
 		}
@@ -632,6 +649,82 @@ func (m *model) processLogLine(line string) {
 		m.logEntries = append(m.logEntries, LogEntry{
 			Timestamp: now,
 			EventType: "server",
+			Message:   matches[1],
+			Severity:  "info",
+		})
+	} else if matches := loginPattern.FindStringSubmatch(line); len(matches) > 4 {
+		playerName := matches[1]
+		ip := matches[2]
+		coords := matches[4]
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "login",
+			Player:    playerName,
+			Message:   fmt.Sprintf("from %s at (%s)", ip, coords),
+			Severity:  "info",
+		})
+	} else if matches := disconnectPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+		reason := matches[2]
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "disconnect",
+			Player:    playerName,
+			Message:   reason,
+			Severity:  "info",
+		})
+	} else if matches := advancementPattern.FindStringSubmatch(line); len(matches) > 3 {
+		playerName := matches[1]
+		advType := matches[2]
+		advName := matches[3]
+		var msg string
+		switch advType {
+		case "completed the challenge":
+			msg = "completed challenge [" + advName + "]"
+		case "reached the goal":
+			msg = "reached goal [" + advName + "]"
+		default:
+			msg = "earned [" + advName + "]"
+		}
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "advancement",
+			Player:    playerName,
+			Message:   msg,
+			Severity:  "info",
+		})
+	} else if matches := teleportPattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+		coords := matches[2]
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "teleport",
+			Player:    playerName,
+			Message:   "to " + coords,
+			Severity:  "info",
+		})
+	} else if matches := gamemodePattern.FindStringSubmatch(line); len(matches) > 2 {
+		playerName := matches[1]
+		gamemode := matches[2]
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "gamemode",
+			Player:    playerName,
+			Message:   gamemode,
+			Severity:  "info",
+		})
+	} else if matches := adminPattern.FindStringSubmatch(line); len(matches) > 1 {
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "admin",
+			Message:   matches[1],
+			Severity:  "info",
+		})
+	} else if matches := infoPattern.FindStringSubmatch(line); len(matches) > 1 {
+		// Catch-all for other INFO messages
+		m.logEntries = append(m.logEntries, LogEntry{
+			Timestamp: now,
+			EventType: "info",
 			Message:   matches[1],
 			Severity:  "info",
 		})
@@ -899,6 +992,27 @@ func (m *model) renderAllEvents() string {
 		case "rcon":
 			eventTag = makeTag("RCON", colorMauve)
 			displayMsg = msgStyle.Render(entry.Message)
+		case "login":
+			eventTag = makeTag("LOGIN", colorGreen)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+		case "disconnect":
+			eventTag = makeTag("DISCON", colorRed)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" - "+entry.Message)
+		case "advancement":
+			eventTag = makeTag("ADVANCE", colorTeal)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+		case "teleport":
+			eventTag = makeTag("TELE", colorBlue)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+		case "gamemode":
+			eventTag = makeTag("MODE", colorBlue)
+			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" → "+entry.Message)
+		case "admin":
+			eventTag = makeTag("ADMIN", colorMauve)
+			displayMsg = logCommandStyle.Render(entry.Message)
+		case "info":
+			eventTag = makeTag("INFO", colorSurface2)
+			displayMsg = lipgloss.NewStyle().Foreground(colorSubtext0).Render(entry.Message)
 		default:
 			eventTag = makeTag("???", colorSurface2)
 			displayMsg = msgStyle.Render(entry.Message)
@@ -913,10 +1027,10 @@ func (m *model) renderAllEvents() string {
 func (m *model) renderChat() string {
 	var b strings.Builder
 
-	// Filter to chat, join, leave, and death events
+	// Filter to chat, join, leave, death, and advancement events
 	chatCount := 0
 	for _, entry := range m.logEntries {
-		if entry.EventType == "chat" || entry.EventType == "join" || entry.EventType == "leave" || entry.EventType == "death" {
+		if entry.EventType == "chat" || entry.EventType == "join" || entry.EventType == "leave" || entry.EventType == "death" || entry.EventType == "advancement" {
 			chatCount++
 		}
 	}
@@ -934,8 +1048,8 @@ func (m *model) renderChat() string {
 	for i := 0; i < len(m.logEntries); i++ {
 		entry := m.logEntries[i]
 
-		// Only show chat, join, leave, and death events
-		if entry.EventType != "chat" && entry.EventType != "join" && entry.EventType != "leave" && entry.EventType != "death" {
+		// Only show chat, join, leave, death, and advancement events
+		if entry.EventType != "chat" && entry.EventType != "join" && entry.EventType != "leave" && entry.EventType != "death" && entry.EventType != "advancement" {
 			continue
 		}
 
@@ -966,6 +1080,12 @@ func (m *model) renderChat() string {
 				lipgloss.NewStyle().Foreground(colorPeach).Render("☠"),
 				playerNameStyle.Render(entry.Player),
 				logDeathStyle.Render(entry.Message)))
+		case "advancement":
+			b.WriteString(fmt.Sprintf("%s %s %s %s\n",
+				timeStr,
+				lipgloss.NewStyle().Foreground(colorTeal).Render("★"),
+				playerNameStyle.Render(entry.Player),
+				lipgloss.NewStyle().Foreground(colorTeal).Render(entry.Message)))
 		}
 	}
 
@@ -1048,25 +1168,25 @@ func (m *model) renderPlayers() string {
 	borderStyle := lipgloss.NewStyle().Foreground(colorSurface2)
 
 	// Fixed column widths
-	colPlayer := 18
+	colPlayer := 16
 	colStatus := 10
-	colPlaytime := 12
+	colPlaytime := 10
 	colLastSeen := 14
-	colJoins := 7
-	colChat := 7
-	colCmds := 7
+	colDeaths := 7
+	colChat := 6
+	colCmds := 6
 
 	header := fmt.Sprintf("  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
 		colPlayer, "Player",
 		colStatus, "Status",
 		colPlaytime, "Playtime",
 		colLastSeen, "Last Seen",
-		colJoins, "Joins",
+		colDeaths, "Deaths",
 		colChat, "Chat",
 		colCmds, "Cmds")
 	b.WriteString(headerStyle.Render(header))
 	b.WriteString("\n")
-	b.WriteString(borderStyle.Render("  " + strings.Repeat("─", colPlayer+colStatus+colPlaytime+colLastSeen+colJoins+colChat+colCmds+12)))
+	b.WriteString(borderStyle.Render("  " + strings.Repeat("─", colPlayer+colStatus+colPlaytime+colLastSeen+colDeaths+colChat+colCmds+12)))
 	b.WriteString("\n")
 
 	// Sort players: online first, then alphabetically within each group
@@ -1109,8 +1229,9 @@ func (m *model) renderPlayers() string {
 			statusStr = offlineStyle.Render("●") + " " + lipgloss.NewStyle().Foreground(colorSubtext0).Render(fmt.Sprintf("%-*s", colStatus-2, "Offline"))
 		}
 
-		// Read playtime from Minecraft stats file
-		totalPlaytime := readPlayerStats(m.statsPath, p.UUID)
+		// Read stats from Minecraft stats file
+		playerStats := readPlayerStats(m.statsPath, p.UUID)
+		totalPlaytime := playerStats.Playtime
 
 		// If player is online, add current session (stats file updates on save/logout)
 		if p.IsOnline && !p.JoinedAt.IsZero() {
@@ -1131,7 +1252,7 @@ func (m *model) renderPlayers() string {
 
 		// Stats (fixed width)
 		statStyle := lipgloss.NewStyle().Foreground(colorSubtext1)
-		joinsStr := statStyle.Render(fmt.Sprintf("%-*d", colJoins, p.TotalJoins))
+		deathsStr := lipgloss.NewStyle().Foreground(colorPeach).Render(fmt.Sprintf("%-*d", colDeaths, playerStats.Deaths))
 		chatStr := statStyle.Render(fmt.Sprintf("%-*d", colChat, p.ChatMessageCount))
 		cmdsStr := statStyle.Render(fmt.Sprintf("%-*d", colCmds, p.CommandCount))
 
@@ -1140,7 +1261,7 @@ func (m *model) renderPlayers() string {
 			statusStr,
 			playtimeStr,
 			lastSeenStr,
-			joinsStr,
+			deathsStr,
 			chatStr,
 			cmdsStr,
 		))
@@ -1172,25 +1293,32 @@ func formatDuration(d time.Duration) string {
 	}
 }
 
-// readPlayerStats reads playtime from Minecraft's stats file
+// PlayerStats holds statistics read from Minecraft's stats file
+type PlayerStats struct {
+	Playtime time.Duration
+	Deaths   int
+}
+
+// readPlayerStats reads stats from Minecraft's stats file
 // Stats files are stored as world/stats/<uuid>.json
-// Playtime is stored in ticks (20 ticks = 1 second)
-func readPlayerStats(statsPath, uuid string) time.Duration {
+func readPlayerStats(statsPath, uuid string) PlayerStats {
+	result := PlayerStats{}
+
 	if uuid == "" {
-		return 0
+		return result
 	}
 
 	statsFile := filepath.Join(statsPath, uuid+".json")
 
 	// Check if file exists
 	if _, err := os.Stat(statsFile); os.IsNotExist(err) {
-		return 0
+		return result
 	}
 
 	// Read file
 	data, err := os.ReadFile(statsFile)
 	if err != nil {
-		return 0
+		return result
 	}
 
 	// Parse JSON - Minecraft stats format
@@ -1201,18 +1329,21 @@ func readPlayerStats(statsPath, uuid string) time.Duration {
 	}
 
 	if err := json.Unmarshal(data, &stats); err != nil {
-		return 0
+		return result
 	}
 
-	// Get play_time in ticks
-	playTimeTicks, exists := stats.Stats.Custom["minecraft:play_time"]
-	if !exists {
-		return 0
+	// Get play_time in ticks (20 ticks = 1 second)
+	if playTimeTicks, exists := stats.Stats.Custom["minecraft:play_time"]; exists {
+		seconds := playTimeTicks / 20
+		result.Playtime = time.Duration(seconds) * time.Second
 	}
 
-	// Convert ticks to duration (20 ticks = 1 second)
-	seconds := playTimeTicks / 20
-	return time.Duration(seconds) * time.Second
+	// Get deaths
+	if deaths, exists := stats.Stats.Custom["minecraft:deaths"]; exists {
+		result.Deaths = deaths
+	}
+
+	return result
 }
 
 // watchLogFile watches the Minecraft log file for changes and sends lines to the channel
