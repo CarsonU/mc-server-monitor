@@ -977,7 +977,7 @@ func (m *model) renderAllEvents() string {
 	}
 
 	// Show all events in chronological order (oldest first)
-	// Tag style helper - all tags are 6 chars wide for alignment
+	// Tag style helper - all tags are 8 chars wide for alignment
 	makeTag := func(label string, bg lipgloss.Color) string {
 		return lipgloss.NewStyle().
 			Foreground(colorBase).
@@ -987,68 +987,100 @@ func (m *model) renderAllEvents() string {
 			Render(label)
 	}
 
+	// Prefix width: "HH:MM:SS " (9) + "[  TAG  ] " (10) = 19 chars
+	prefixWidth := 19
+	indent := strings.Repeat(" ", prefixWidth)
+	msgWidth := m.width - prefixWidth
+	if msgWidth < 20 {
+		msgWidth = 20
+	}
+
 	for i := 0; i < len(m.logEntries); i++ {
 		entry := m.logEntries[i]
 		timeStr := timestampStyle.Render(entry.Timestamp.Format("15:04:05"))
 
-		var eventTag, displayMsg string
-		msgStyle := lipgloss.NewStyle().Foreground(colorText)
+		var eventTag string
+		var plainMsg string // Plain text for wrapping
+		var msgColor lipgloss.Color
 
 		switch entry.EventType {
 		case "join":
 			eventTag = makeTag("JOIN", colorGreen)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" joined the game")
+			plainMsg = entry.Player + " joined the game"
+			msgColor = colorText
 		case "leave":
 			eventTag = makeTag("LEAVE", colorRed)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" left the game")
+			plainMsg = entry.Player + " left the game"
+			msgColor = colorText
 		case "death":
 			eventTag = makeTag("DEATH", colorPeach)
-			displayMsg = playerNameStyle.Render(entry.Player) + " " + logDeathStyle.Render(entry.Message)
+			plainMsg = entry.Player + " " + entry.Message
+			msgColor = colorPeach
 		case "chat":
 			eventTag = makeTag("CHAT", colorSky)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(": "+entry.Message)
+			plainMsg = entry.Player + ": " + entry.Message
+			msgColor = colorText
 		case "command":
 			eventTag = makeTag("CMD", colorMauve)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" → "+entry.Message)
+			plainMsg = entry.Player + " → " + entry.Message
+			msgColor = colorText
 		case "server":
 			eventTag = makeTag("SERVER", colorYellow)
-			displayMsg = msgStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorText
 		case "warning":
 			eventTag = makeTag("WARN", colorYellow)
-			displayMsg = logWarningStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorYellow
 		case "error":
 			eventTag = makeTag("ERROR", colorRed)
-			displayMsg = logErrorStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorRed
 		case "rcon":
 			eventTag = makeTag("RCON", colorMauve)
-			displayMsg = msgStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorText
 		case "login":
 			eventTag = makeTag("LOGIN", colorGreen)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+			plainMsg = entry.Player + " " + entry.Message
+			msgColor = colorText
 		case "disconnect":
 			eventTag = makeTag("DISCON", colorRed)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" - "+entry.Message)
+			plainMsg = entry.Player + " - " + entry.Message
+			msgColor = colorText
 		case "advancement":
 			eventTag = makeTag("ADVANCE", colorTeal)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+			plainMsg = entry.Player + " " + entry.Message
+			msgColor = colorText
 		case "teleport":
 			eventTag = makeTag("TELE", colorBlue)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" "+entry.Message)
+			plainMsg = entry.Player + " " + entry.Message
+			msgColor = colorText
 		case "gamemode":
 			eventTag = makeTag("MODE", colorBlue)
-			displayMsg = playerNameStyle.Render(entry.Player) + msgStyle.Render(" → "+entry.Message)
+			plainMsg = entry.Player + " → " + entry.Message
+			msgColor = colorText
 		case "admin":
 			eventTag = makeTag("ADMIN", colorMauve)
-			displayMsg = logCommandStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorMauve
 		case "info":
 			eventTag = makeTag("INFO", colorSurface2)
-			displayMsg = lipgloss.NewStyle().Foreground(colorSubtext0).Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorSubtext0
 		default:
 			eventTag = makeTag("???", colorSurface2)
-			displayMsg = msgStyle.Render(entry.Message)
+			plainMsg = entry.Message
+			msgColor = colorText
 		}
 
-		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, displayMsg))
+		// Wrap the plain message
+		wrappedMsg := wrapText(plainMsg, msgWidth, indent)
+		// Apply styling to the wrapped message
+		msgStyle := lipgloss.NewStyle().Foreground(msgColor)
+		styledMsg := msgStyle.Render(wrappedMsg)
+
+		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, styledMsg))
 	}
 
 	return b.String()
@@ -1072,7 +1104,13 @@ func (m *model) renderChat() string {
 		return b.String()
 	}
 
-	msgStyle := lipgloss.NewStyle().Foreground(colorText)
+	// Prefix width: "HH:MM:SS " (9) + "X " (2) = 11 chars for most, chat has longer prefix
+	prefixWidth := 11
+	indent := strings.Repeat(" ", prefixWidth)
+	msgWidth := m.width - prefixWidth
+	if msgWidth < 20 {
+		msgWidth = 20
+	}
 
 	// Show chat events in chronological order
 	for i := 0; i < len(m.logEntries); i++ {
@@ -1087,35 +1125,50 @@ func (m *model) renderChat() string {
 
 		switch entry.EventType {
 		case "chat":
+			// Chat has format: "HH:MM:SS <Player> message" - adjust indent for player name
+			chatPrefix := 11 + len(entry.Player) + 2 // time + < + player + > + space
+			chatIndent := strings.Repeat(" ", chatPrefix)
+			chatMsgWidth := m.width - chatPrefix
+			if chatMsgWidth < 20 {
+				chatMsgWidth = 20
+			}
+			wrappedMsg := wrapText(entry.Message, chatMsgWidth, chatIndent)
 			bracket := lipgloss.NewStyle().Foreground(colorSubtext0)
+			msgStyle := lipgloss.NewStyle().Foreground(colorText)
 			b.WriteString(fmt.Sprintf("%s %s%s%s %s\n",
 				timeStr,
 				bracket.Render("<"),
 				playerNameStyle.Render(entry.Player),
 				bracket.Render(">"),
-				msgStyle.Render(entry.Message)))
+				msgStyle.Render(wrappedMsg)))
 		case "join":
+			plainMsg := entry.Player + " joined the game"
+			wrappedMsg := wrapText(plainMsg, msgWidth, indent)
 			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
 				lipgloss.NewStyle().Foreground(colorGreen).Render("→"),
-				logJoinStyle.Render(entry.Player+" joined the game")))
+				logJoinStyle.Render(wrappedMsg)))
 		case "leave":
+			plainMsg := entry.Player + " left the game"
+			wrappedMsg := wrapText(plainMsg, msgWidth, indent)
 			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
 				lipgloss.NewStyle().Foreground(colorRed).Render("←"),
-				logLeaveStyle.Render(entry.Player+" left the game")))
+				logLeaveStyle.Render(wrappedMsg)))
 		case "death":
-			b.WriteString(fmt.Sprintf("%s %s %s %s\n",
+			plainMsg := entry.Player + " " + entry.Message
+			wrappedMsg := wrapText(plainMsg, msgWidth, indent)
+			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
 				lipgloss.NewStyle().Foreground(colorPeach).Render("☠"),
-				playerNameStyle.Render(entry.Player),
-				logDeathStyle.Render(entry.Message)))
+				logDeathStyle.Render(wrappedMsg)))
 		case "advancement":
-			b.WriteString(fmt.Sprintf("%s %s %s %s\n",
+			plainMsg := entry.Player + " " + entry.Message
+			wrappedMsg := wrapText(plainMsg, msgWidth, indent)
+			b.WriteString(fmt.Sprintf("%s %s %s\n",
 				timeStr,
 				lipgloss.NewStyle().Foreground(colorTeal).Render("★"),
-				playerNameStyle.Render(entry.Player),
-				lipgloss.NewStyle().Foreground(colorTeal).Render(entry.Message)))
+				lipgloss.NewStyle().Foreground(colorTeal).Render(wrappedMsg)))
 		}
 	}
 
@@ -1142,6 +1195,14 @@ func (m *model) renderAlerts() string {
 		return b.String()
 	}
 
+	// Prefix width: "HH:MM:SS " (9) + "[  TAG  ] " (10) = 19 chars
+	prefixWidth := 19
+	indent := strings.Repeat(" ", prefixWidth)
+	msgWidth := m.width - prefixWidth
+	if msgWidth < 20 {
+		msgWidth = 20
+	}
+
 	// Show alerts in chronological order (oldest first)
 	for i := 0; i < len(m.logEntries); i++ {
 		entry := m.logEntries[i]
@@ -1164,15 +1225,19 @@ func (m *model) renderAlerts() string {
 		}
 
 		var eventTag string
+		var msgColor lipgloss.Color
 		switch entry.EventType {
 		case "warning":
 			eventTag = makeTag("WARN", colorYellow)
+			msgColor = colorYellow
 		case "error":
 			eventTag = makeTag("ERROR", colorRed)
+			msgColor = colorRed
 		}
 
-		msgStyle := lipgloss.NewStyle().Foreground(colorText)
-		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, msgStyle.Render(entry.Message)))
+		wrappedMsg := wrapText(entry.Message, msgWidth, indent)
+		msgStyle := lipgloss.NewStyle().Foreground(msgColor)
+		b.WriteString(fmt.Sprintf("%s %s %s\n", timeStr, eventTag, msgStyle.Render(wrappedMsg)))
 	}
 
 	return b.String()
@@ -1313,6 +1378,65 @@ func truncateString(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen-1] + "…"
+}
+
+// wrapText wraps text to fit within maxWidth, with optional indent for continuation lines
+func wrapText(text string, maxWidth int, indent string) string {
+	if maxWidth <= 0 || len(text) <= maxWidth {
+		return text
+	}
+
+	var result strings.Builder
+	indentLen := len(indent)
+	remaining := text
+
+	// First line uses full width
+	firstLineWidth := maxWidth
+	if len(remaining) <= firstLineWidth {
+		return remaining
+	}
+
+	// Find a good break point for first line
+	breakPoint := firstLineWidth
+	for breakPoint > 0 && remaining[breakPoint] != ' ' {
+		breakPoint--
+	}
+	if breakPoint == 0 {
+		breakPoint = firstLineWidth // No space found, hard break
+	}
+
+	result.WriteString(remaining[:breakPoint])
+	remaining = strings.TrimLeft(remaining[breakPoint:], " ")
+
+	// Subsequent lines have reduced width due to indent
+	lineWidth := maxWidth - indentLen
+	if lineWidth <= 0 {
+		lineWidth = 10 // Minimum width
+	}
+
+	for len(remaining) > 0 {
+		result.WriteString("\n")
+		result.WriteString(indent)
+
+		if len(remaining) <= lineWidth {
+			result.WriteString(remaining)
+			break
+		}
+
+		// Find break point
+		breakPoint = lineWidth
+		for breakPoint > 0 && remaining[breakPoint] != ' ' {
+			breakPoint--
+		}
+		if breakPoint == 0 {
+			breakPoint = lineWidth
+		}
+
+		result.WriteString(remaining[:breakPoint])
+		remaining = strings.TrimLeft(remaining[breakPoint:], " ")
+	}
+
+	return result.String()
 }
 
 // formatDuration formats a time.Duration into a human-readable string
