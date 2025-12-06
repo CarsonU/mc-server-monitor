@@ -19,6 +19,12 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// Session represents a player's play session with start and end times
+type Session struct {
+	Start time.Time
+	End   time.Time // Zero if session is still active
+}
+
 // Player represents a Minecraft player
 type Player struct {
 	Name             string
@@ -30,6 +36,7 @@ type Player struct {
 	TotalPlaytime    time.Duration // Accumulated playtime across all sessions (fallback if no stats file)
 	ChatMessageCount int           // Total chat messages sent
 	CommandCount     int           // Total commands executed
+	Sessions         []Session     // Recent sessions for calculating daily playtime
 }
 
 // LogEntry represents any server event
@@ -249,6 +256,9 @@ func initialModel(config Config) model {
 
 	// Load historical players from stats directory
 	players := loadHistoricalPlayers(statsPath, serverRoot)
+
+	// Note: Sessions are populated when watchLogFile reads the existing log
+	// and sends lines through processLogLine, which tracks join/leave events
 
 	// Initialize command input
 	ti := textinput.New()
@@ -584,6 +594,8 @@ func (m *model) processLogLine(line string) {
 			p.IsOnline = true
 			p.JoinedAt = now
 			p.TotalJoins++
+			// Start a new session
+			p.Sessions = append(p.Sessions, Session{Start: now})
 		} else {
 			m.players[playerName] = &Player{
 				Name:             playerName,
@@ -593,6 +605,7 @@ func (m *model) processLogLine(line string) {
 				TotalPlaytime:    0,
 				ChatMessageCount: 0,
 				CommandCount:     0,
+				Sessions:         []Session{{Start: now}},
 			}
 		}
 
@@ -610,7 +623,10 @@ func (m *model) processLogLine(line string) {
 		if p, exists := m.players[playerName]; exists {
 			p.IsOnline = false
 			p.LastSeen = now
-			// Playtime is now read from Minecraft's stats file
+			// Close the current session
+			if len(p.Sessions) > 0 && p.Sessions[len(p.Sessions)-1].End.IsZero() {
+				p.Sessions[len(p.Sessions)-1].End = now
+			}
 		}
 
 		m.logEntries = append(m.logEntries, LogEntry{
@@ -1185,22 +1201,24 @@ func (m *model) renderPlayers() string {
 	colPlayer := 16
 	colStatus := 10
 	colPlaytime := 10
+	colToday := 10
 	colLastSeen := 16
 	colDeaths := 7
 	colChat := 6
 	colCmds := 6
 
-	header := fmt.Sprintf("  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+	header := fmt.Sprintf("  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
 		colPlayer, "Player",
 		colStatus, "Status",
 		colPlaytime, "Playtime",
+		colToday, "Today",
 		colLastSeen, "Last Seen",
 		colDeaths, "Deaths",
 		colChat, "Chat",
 		colCmds, "Cmds")
 	b.WriteString(headerStyle.Render(header))
 	b.WriteString("\n")
-	b.WriteString(borderStyle.Render("  " + strings.Repeat("─", colPlayer+colStatus+colPlaytime+colLastSeen+colDeaths+colChat+colCmds+12)))
+	b.WriteString(borderStyle.Render("  " + strings.Repeat("─", colPlayer+colStatus+colPlaytime+colToday+colLastSeen+colDeaths+colChat+colCmds+14)))
 	b.WriteString("\n")
 
 	// Sort players: online first, then alphabetically within each group
@@ -1254,6 +1272,10 @@ func (m *model) renderPlayers() string {
 		}
 		playtimeStr := lipgloss.NewStyle().Foreground(colorTeal).Render(fmt.Sprintf("%-*s", colPlaytime, formatDuration(totalPlaytime)))
 
+		// Today's playtime (last 24 hours)
+		todayPlaytime := calculatePlaytimeToday(p.Sessions)
+		todayStr := lipgloss.NewStyle().Foreground(colorSky).Render(fmt.Sprintf("%-*s", colToday, formatDuration(todayPlaytime)))
+
 		// Last seen (fixed width)
 		var lastSeenStr string
 		if p.IsOnline {
@@ -1270,10 +1292,11 @@ func (m *model) renderPlayers() string {
 		chatStr := statStyle.Render(fmt.Sprintf("%-*d", colChat, p.ChatMessageCount))
 		cmdsStr := statStyle.Render(fmt.Sprintf("%-*d", colCmds, p.CommandCount))
 
-		b.WriteString(fmt.Sprintf("  %s  %s  %s  %s  %s  %s  %s\n",
+		b.WriteString(fmt.Sprintf("  %s  %s  %s  %s  %s  %s  %s  %s\n",
 			playerName,
 			statusStr,
 			playtimeStr,
+			todayStr,
 			lastSeenStr,
 			deathsStr,
 			chatStr,
@@ -1305,6 +1328,38 @@ func formatDuration(d time.Duration) string {
 		hours := int(d.Hours()) % 24
 		return fmt.Sprintf("%dd %dh", days, hours)
 	}
+}
+
+// calculatePlaytimeToday calculates total playtime within the last 24 hours
+func calculatePlaytimeToday(sessions []Session) time.Duration {
+	var total time.Duration
+	cutoff := time.Now().Add(-24 * time.Hour)
+
+	for _, session := range sessions {
+		// Skip sessions that ended before the 24h window
+		if !session.End.IsZero() && session.End.Before(cutoff) {
+			continue
+		}
+
+		// Determine effective start (clamp to cutoff if session started earlier)
+		start := session.Start
+		if start.Before(cutoff) {
+			start = cutoff
+		}
+
+		// Determine effective end (use now if session is still active)
+		end := session.End
+		if end.IsZero() {
+			end = time.Now()
+		}
+
+		// Add the duration if it's positive
+		if end.After(start) {
+			total += end.Sub(start)
+		}
+	}
+
+	return total
 }
 
 // PlayerStats holds statistics read from Minecraft's stats file
